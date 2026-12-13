@@ -99,7 +99,8 @@ const W = () => (ROT ? innerHeight : innerWidth),
   H = () => (ROT ? innerWidth : innerHeight),
   P = (e) => (ROT ? { x: e.clientY, y: innerWidth - e.clientX } : { x: e.clientX, y: e.clientY })
 function layout() {
-  const coarse = matchMedia("(pointer: coarse)").matches
+  // сенсорный экран: по поддержке касаний (на iPad и в Telegram «pointer: coarse» бывает ложным)
+  const coarse = matchMedia("(pointer: coarse)").matches || navigator.maxTouchPoints > 0 || "ontouchstart" in window
   ROT = coarse && innerHeight > innerWidth
   // зона обзора действует на сенсорных экранах; мышью можно крутить где угодно
   document.body.classList.toggle("coarse", coarse)
@@ -379,6 +380,16 @@ document.querySelectorAll(".gear").forEach(
     }),
 )
 $("done").onclick = () => dialog.close()
+// версия игры и принудительное обновление (сброс офлайн-кэша)
+$("appVer").textContent = document.querySelector("meta[name=app-version]")?.content || "локальная"
+$("update").onclick = async () => {
+  $("update").textContent = "Обновляем…"
+  try {
+    for (const r of (await navigator.serviceWorker?.getRegistrations?.()) || []) await r.unregister()
+    for (const k of (await caches?.keys?.()) || []) await caches.delete(k)
+  } catch {}
+  location.replace(location.pathname + "?r=" + Date.now() + location.hash)
+}
 
 // ---------- раскладка кнопок: перетаскивание и размер
 const HUD = ["joy", "shoot", "zoom", "refill", "jump", "crouch", "leanL", "leanR", "inventory"]
@@ -1598,7 +1609,10 @@ function hud(s, mine, live) {
     else refreshShop()
   }
   setText("hpNum", mine.hp)
-  $("hpBar").style.width = mine.hp + "%"
+  if ($("hpBar").dataset.v !== String(mine.hp)) {
+    $("hpBar").dataset.v = mine.hp
+    $("hpBar").style.width = mine.hp + "%"
+  }
   $("hp").classList.toggle("low", mine.hp <= 30)
   if (nadeSel >= 0) return
   const cap = STATS[mine.weapon][2]
@@ -1710,8 +1724,17 @@ const begin = (e) => {
   const pp = P(e)
   lastPoint.set(e.pointerId, [pp.x, pp.y])
 }
-function shootLooks() {
-  if (!document.body.classList.contains("coarse")) return true
+function inLookZone(e) {
+  const pp = P(e),
+    z = lookZone(),
+    x = (pp.x / W()) * 100,
+    y = (pp.y / H()) * 100
+  return x >= z.x0 && x <= z.x1 && y >= z.y0 && y <= z.y1
+}
+// поворот камеры кнопкой огня: по умолчанию выключен (включается в настройках)
+function shootLooks(e) {
+  if (e?.pointerType === "mouse") return true
+  if ($("fireLook").value !== "1") return false
   const c = centerOf($("shoot")),
     z = lookZone(),
     x = (c.x / W()) * 100,
@@ -1735,6 +1758,11 @@ function drag(e) {
 touch(
   "look",
   (e) => {
+    // палец вне зоны обзора (мёртвая зона) — камеру не трогаем
+    if (e.pointerType !== "mouse" && !inLookZone(e)) {
+      lastPoint.delete(e.pointerId)
+      return
+    }
     begin(e)
     // погиб — нажатие переключает, за кем смотреть
     if (state?.players[myId]?.hp <= 0) specNext = true
@@ -1742,8 +1770,8 @@ touch(
       $("look").requestPointerLock?.()?.catch?.(() => {})
     }
   },
-  drag,
-  () => {},
+  (e) => (e.pointerType === "mouse" || lastPoint.has(e.pointerId)) && drag(e),
+  (e) => lastPoint.delete(e.pointerId),
 )
 touch(
   "shoot",
@@ -1755,7 +1783,7 @@ touch(
     $("shoot").classList.add("on")
   },
   // кнопка огня поворачивает камеру, только если она стоит в зоне обзора
-  (e) => shootLooks() && drag(e),
+  (e) => shootLooks(e) && drag(e),
   () => {
     fire = false
     $("shoot").classList.remove("on")
@@ -1900,6 +1928,7 @@ function buyPacket() {
 
 // ---------- радар
 const radar = $("radar").getContext("2d")
+let radarBase = null
 function drawRadar(mine) {
   const k = 3.9,
     W = 160,
@@ -1908,8 +1937,16 @@ function drawRadar(mine) {
   radar.save()
   radar.translate(W / 2, H / 2)
   if (side) radar.rotate(Math.PI)
-  radar.fillStyle = "rgba(255,236,200,.55)"
-  for (const [x, z, w, d, , y0 = 0] of solids) if (y0 < 1) radar.fillRect((x - w / 2) * k, (z - d / 2) * k, w * k, d * k)
+  if (!radarBase) {
+    radarBase = document.createElement("canvas")
+    radarBase.width = 400
+    radarBase.height = 400
+    const c = radarBase.getContext("2d")
+    c.translate(200, 200)
+    c.fillStyle = "rgba(255,236,200,.55)"
+    for (const [x, z, w, d, , y0 = 0] of solids) if (y0 < 1) c.fillRect((x - w / 2) * k, (z - d / 2) * k, w * k, d * k)
+  }
+  radar.drawImage(radarBase, -200, -200)
   // свои видны всегда, враги — когда стреляют
   for (const [id, o] of others) {
     const p = state.players[id]
@@ -1946,11 +1983,16 @@ function drawRadar(mine) {
 let last = 0,
   fpsT = 0,
   fpsN = 0
+const frustum = new T.Frustum(),
+  _pm = new T.Matrix4(),
+  _sphere = new T.Sphere(V(), 1.4)
 const tmp = V(),
   proj = V()
 function frame(t) {
   requestAnimationFrame(frame)
-  if (t - last < 1000 / FPS - 1.5) return
+  // меню — 30 кадров, бой — по настройке, на телефоне не больше 60 (меньше нагрев)
+  const cap = !inGame ? 30 : document.body.classList.contains("coarse") ? Math.min(FPS, 60) : FPS
+  if (t - last < 1000 / cap - 1.5) return
   frameNo++
   if (last && t - last < 250) dynRes(t - last)
   if (Q === 2 && frameNo % 3 === 0) renderer.shadowMap.needsUpdate = true
@@ -2112,6 +2154,8 @@ function frame(t) {
     }
     $("specInfo").hidden = !watch
     // остальные бойцы
+    cam.updateMatrixWorld()
+    frustum.setFromProjectionMatrix(_pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse))
     for (const [id, o] of others) {
       const p = state.players[id]
       if (!p) continue
@@ -2131,11 +2175,22 @@ function frame(t) {
         continue
       }
       const ip = interp(o.snaps, performance.now() - 110) || p
+      // скорость — по снимкам (для шагов), даже если боец за кадром
+      const vNow = o.ip ? Math.hypot(ip.x - o.ip.x, ip.z - o.ip.z) / Math.max(dt, 1e-3) : 0
+      o.v = (o.v || 0) + (Math.min(8, vNow) - (o.v || 0)) * Math.min(1, dt * 7)
       o.ip = ip
-      o.ch.update(p, dt, time, tmp.set(ip.x, ip.y || 0, ip.z), ip.yaw, ip.pitch, ip.lean || 0)
+      // за кадром анимацию не считаем — меньше нагрев
+      _sphere.center.set(ip.x, (ip.y || 0) + 1, ip.z)
+      if (frustum.intersectsSphere(_sphere)) {
+        o.ch.root.visible = true
+        o.ch.update(p, dt, time, tmp.set(ip.x, ip.y || 0, ip.z), ip.yaw, ip.pitch, ip.lean || 0)
+      } else {
+        o.ch.root.visible = false
+        o.ch.first = true
+      }
       // шаги чужих: по пройденному пути; шагом и в приседе — не слышно (как в CS)
       {
-        const v = o.ch.vel.length()
+        const v = o.v
         if (v > 2.6 && !p.crouch && (ip.y || 0) < 0.05) {
           o.stride = (o.stride || 0) + v * dt
           if (o.stride > 0.75 + v * 0.17) {
