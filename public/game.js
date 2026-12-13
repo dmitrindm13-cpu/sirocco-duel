@@ -48,7 +48,8 @@ const tgReady = (async () => {
   try {
     w.ready()
     w.expand()
-    w.disableVerticalSwipes?.()
+    w.disableVerticalSwipes?.() // свайп вниз не сворачивает и не закрывает игру
+    w.enableClosingConfirmation?.() // при закрытии Telegram спросит «Точно закрыть?»
     w.setHeaderColor?.("#0b1118")
     w.setBackgroundColor?.("#0b1118")
     if (w.isVersionAtLeast?.("8.0")) {
@@ -469,6 +470,14 @@ function onEvent(e) {
 }
 function enterGame() {
   inGame = true
+  try {
+    const bb = window.Telegram?.WebApp?.BackButton
+    if (bb) {
+      bb.offClick?.(tgBack)
+      bb.onClick(tgBack)
+      bb.show()
+    }
+  } catch {}
   state = null
   round = -1
   $("home").hidden = true
@@ -487,7 +496,13 @@ function enterGame() {
       document.documentElement.requestFullscreen().then(() => screen.orientation?.lock?.("landscape")).catch(() => {})
   } catch {}
 }
+function tgBack() {
+  if (inGame && confirm("Выйти из матча в меню?")) exit()
+}
 function exit(message = "") {
+  try {
+    window.Telegram?.WebApp?.BackButton?.hide()
+  } catch {}
   if (net) {
     net.close()
     net = null

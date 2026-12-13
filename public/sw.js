@@ -1,5 +1,5 @@
 // Офлайн-кэш PWA. При изменении файлов игры увеличивай VERSION.
-const VERSION = "sirocco-d9b7853f01"
+const VERSION = "sirocco-e1835f78e3"
 const FILES = [
   "./",
   "180.png",
@@ -119,7 +119,8 @@ const FILES = [
 ]
 self.addEventListener("install", (e) => {
   self.skipWaiting()
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES)))
+  // кэшируем по одному: если какой-то файл не скачался, остальные всё равно сохранятся
+  e.waitUntil(caches.open(VERSION).then((c) => Promise.allSettled(FILES.map((f) => c.add(f)))))
 })
 self.addEventListener("activate", (e) =>
   e.waitUntil(
