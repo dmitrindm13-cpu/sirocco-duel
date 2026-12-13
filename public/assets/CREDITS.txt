@@ -25,3 +25,9 @@ three.js — MIT (THREE-LICENSE.txt). PeerJS — MIT (lib/PEERJS-LICENSE.txt).
   Desert Eagle — ELIZION — https://sketchfab.com/3d-models/cabde59f5cf24effaf80536e35d04e95
   Butterfly Knife NOX Balisong — frobin — https://sketchfab.com/3d-models/e2b7ed11b1b443c69bb6b3d7ce9aeed8
   M9 Bayonet knife — michaelkarel — https://sketchfab.com/3d-models/eb61a59f65e449d2a2eabbaef76a4a43
+
+Руки от первого лица:
+  «fps arms» — DJMaesen (@bumstrum), Sketchfab, CC BY 4.0
+  https://sketchfab.com/3d-models/fps-arms-08ec4403a47645d8ad80633abf13d39d
+  Изменения: текстуры уменьшены до 1024 и переведены в WebP, материал переведён
+  в metal/rough, геометрия сжата; в игре — свои расцветки перчаток.

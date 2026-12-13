@@ -1270,3 +1270,27 @@ body.rot dialog {
   flex: 1;
   height: 42px;
 }
+
+/* ---------- перчатки */
+#glovesTitle {
+  margin-top: 8px;
+  font-size: 12px;
+  letter-spacing: 0.2em;
+  opacity: 0.8;
+}
+#glovesTitle span {
+  color: var(--gold);
+  letter-spacing: 0.05em;
+}
+#gloves button {
+  width: 30px;
+  height: 30px;
+  min-width: 0;
+  padding: 0;
+  border-radius: 8px;
+  border: 2px solid #ffffff33;
+}
+#gloves button.active {
+  border-color: #fff;
+  box-shadow: 0 0 0 2px var(--gold);
+}

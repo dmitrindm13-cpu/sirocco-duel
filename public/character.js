@@ -680,6 +680,172 @@ const _t = V(),
 
 // ---------- Руки от первого лица на той же скелетной модели
 const _m4 = new T.Matrix4()
+// Руки от первого лица: «fps arms» (DJMaesen / bumstrum, CC BY 4.0) — перчатки, рукава, 4 сустава на палец
+let ARMS = null
+export async function loadArms() {
+  try {
+    ARMS = await gltf.loadAsync("assets/arms.glb")
+  } catch (e) {
+    console.warn("arms", e)
+  }
+}
+export const armsReady = () => !!ARMS
+// Хват в системе оружия (ствол −Z, верх +Y, право +X): F — от запястья к костяшкам, N — из ладони к рукояти
+const GRIPS = {
+  rifleR: { F: [-0.1, -0.32, -1], N: [-1, -0.05, 0.05], curl: [0.5, 1.2, 1.25, 1.2, 0.55] },
+  rifleL: { F: [0.8, 0.05, -0.6], N: [0.3, 1, 0], curl: [1.25, 1.45, 1.5, 1.55, 0.7] },
+  pistolR: { F: [-0.08, -0.3, -1], N: [-1, -0.05, 0.05], curl: [0.45, 1.2, 1.25, 1.2, 0.55] },
+  pistolL: { F: [0.15, -0.25, -1], N: [1, 0.15, 0], curl: [0.9, 1.0, 1.05, 1.1, 0.35] },
+  knifeR: { F: [0, -1, -0.15], N: [-1, 0, 0], curl: [1.2, 1.3, 1.3, 1.25, 0.6] },
+  freeL: { F: [0.2, -1, -0.3], N: [1, 0, 0], curl: [0.35, 0.4, 0.45, 0.5, 0.2] },
+}
+const FINGERS = ["point", "middle", "ring", "pink", "thumb"]
+// расцветки перчаток и рукавов (свои): перекрашиваем тёмную кожу и ткань, пальцы не трогаем
+export const GLOVES = [
+  ["Классика", null],
+  ["Песок", 0xc9ad7a],
+  ["Олива", 0x6f7d43],
+  ["Кровь", 0xa3262a],
+  ["Лёд", 0x9fd3ff],
+  ["Ночь", 0x2b3f8f],
+  ["Неон", 0x58ff7a],
+  ["Розовые", 0xe06aa8],
+]
+function gloveMaterial(m) {
+  const u = { uTint: { value: new T.Color(1, 1, 1) }, uTintAmt: { value: 0 } }
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, u)
+    sh.fragmentShader = sh.fragmentShader
+      .replace("#include <common>", "#include <common>\nuniform vec3 uTint;uniform float uTintAmt;")
+      .replace(
+        "#include <map_fragment>",
+        "#include <map_fragment>\n{float l=dot(diffuseColor.rgb,vec3(.299,.587,.114));float k=smoothstep(.2,.05,l)*uTintAmt;diffuseColor.rgb=mix(diffuseColor.rgb,uTint*(.18+l*3.5),k);}",
+      )
+  }
+  m.customProgramCacheKey = () => "gloves"
+  m.userData.tint = u
+  return m
+}
+export class FPArms {
+  constructor(side) {
+    this.group = new T.Group()
+    const model = (this.model = SkeletonUtils.clone(ARMS.scene))
+    // модель в сантиметрах и смотрит в +Z — переводим в метры и разворачиваем к −Z
+    model.scale.setScalar(0.0108)
+    model.rotation.y = Math.PI
+    this.group.add(model)
+    model.traverse((o) => {
+      if (o.isMesh) {
+        o.frustumCulled = false
+        o.material = gloveMaterial(o.material.clone())
+        o.material.envMapIntensity = 0.85
+        this.mat = o.material
+      }
+    })
+    this.setGloves(Number(globalThis.localStorage?.gloves || 0))
+    const B = []
+    model.traverse((o) => o.isBone && B.push(o))
+    const find = (p) => B.find((b) => b.name.startsWith(p))
+    this.group.updateMatrixWorld(true)
+    // плечи: ниже и чуть позади глаза
+    const W = (b) => b.getWorldPosition(V())
+    const mid = W(find("R_arm")).add(W(find("L_arm"))).multiplyScalar(0.5)
+    model.position.sub(mid).add(V(0, -0.23, 0.07))
+    this.group.updateMatrixWorld(true)
+    this.bones = B
+    this.rest = B.map((b) => b.quaternion.clone())
+    this.S = {}
+    for (const s of ["R", "L"]) {
+      const h = find(s + "_wrist"),
+        wr = W(h),
+        m1 = W(find(s + "_middle1")),
+        F = m1.clone().sub(wr).normalize(),
+        D = W(find(s + "_pink1")).sub(W(find(s + "_point1")))
+      D.addScaledVector(F, -D.dot(F)).normalize()
+      const N = F.clone().cross(D).normalize()
+      // ладонь — в ту сторону, куда согнуты пальцы и смотрит большой палец
+      if (W(find(s + "_thumb3")).sub(wr).dot(N) < 0) N.negate()
+      const qi = h.getWorldQuaternion(new T.Quaternion()).invert()
+      const palm = wr.clone().lerp(m1, 0.55).addScaledVector(N, 0.024)
+      this.S[s] = {
+        up: find(s + "_arm"),
+        fore: find(s + "_elbow"),
+        hand: h,
+        F: F.clone().applyQuaternion(qi),
+        N: N.clone().applyQuaternion(qi),
+        grip: h.worldToLocal(palm.clone()),
+        fingers: FINGERS.map((f) => [1, 2, 3, 4].map((k) => find(s + "_" + f + k))),
+      }
+    }
+  }
+  setGloves(i) {
+    const c = (GLOVES[i] || GLOVES[0])[1],
+      u = this.mat?.userData.tint
+    if (!u) return
+    u.uTintAmt.value = c == null ? 0 : 1
+    if (c != null) u.uTint.value.set(c).convertSRGBToLinear()
+  }
+  // кисть с ориентацией (F, N) в мире, точка хвата — в pos
+  place(s, pos, Fw, Nw, pole, curl) {
+    const S = this.S[s],
+      h = S.hand
+    // поворот кисти: локальные (F, N, F×N) → мировые (F, N, F×N)
+    const f = Fw.clone().normalize(),
+      n = Nw.clone().addScaledVector(f, -Nw.dot(f)).normalize(),
+      Ml = new T.Matrix4().makeBasis(S.F, S.N, S.F.clone().cross(S.N)),
+      Mw = new T.Matrix4().makeBasis(f, n, f.clone().cross(n)),
+      q = new T.Quaternion().setFromRotationMatrix(Mw.multiply(Ml.transpose()))
+    const sc = h.getWorldScale(_v4).x,
+      wrist = pos.clone().sub(S.grip.clone().multiplyScalar(sc).applyQuaternion(q))
+    boneIK(S.up, S.fore, h, wrist, pole)
+    h.parent.getWorldQuaternion(_q2)
+    h.quaternion.copy(_q2.invert().multiply(q))
+    h.updateMatrixWorld(true)
+    // пальцы обхватывают рукоять: каждый сустав сгибаем к ладони
+    const N = n.clone()
+    S.fingers.forEach((chain, fi) => {
+      const a = curl[fi]
+      for (let k = 0; k < 3; k++) {
+        const b = chain[k],
+          c = chain[k + 1]
+        if (!b || !c) continue
+        const dir = c.getWorldPosition(_v1).sub(b.getWorldPosition(_v2)).normalize(),
+          ax = dir.clone().cross(N)
+        if (ax.lengthSq() < 1e-6) continue
+        rotWorld(b, ax.normalize(), a * (fi === 4 ? [0.35, 0.5, 0.45][k] : [0.75, 1, 0.8][k]))
+      }
+    })
+  }
+  solve(gun, grip, fore, mode, mag, rl, dt) {
+    this.bones.forEach((b, i) => b.quaternion.copy(this.rest[i]))
+    this.group.updateMatrixWorld(true)
+    const gq = gun.getWorldQuaternion(new T.Quaternion()),
+      G = (v) => V(...v).applyQuaternion(gq),
+      tgt = (p) => gun.localToWorld(p.clone())
+    this.long = mode === "rifle"
+    const R = mode === "knife" ? GRIPS.knifeR : mode === "pistol" ? GRIPS.pistolR : GRIPS.rifleR
+    this.place("R", tgt(grip), G(R.F), G(R.N), V(0.7, -1, 0.3), R.curl)
+    const reaching = rl > 0.12 && rl < 0.88
+    if (mode === "knife" || (reaching && mode !== "knife")) {
+      // свободная левая рука: опущена, во время перезарядки — к магазину и обратно
+      let p = V(-0.2, -0.42, -0.12)
+      if (reaching && mag) {
+        const k = Math.sin(((rl - 0.12) / 0.76) * Math.PI)
+        p = tgt(mag).add(V(-0.04 * k, -0.25 * k, 0.04 * k))
+      }
+      this.place("L", p, V(0.2, -0.3, -1), V(1, 0.2, 0), V(-0.7, -1, 0.2), GRIPS.freeL.curl)
+    } else if (mode === "pistol") {
+      // левая обхватывает правую снизу-слева
+      const L = GRIPS.pistolL
+      this.place("L", tgt(grip).add(G([-0.032, -0.02, 0.004])), G(L.F), G(L.N), V(-0.7, -1, 0.2), L.curl)
+    } else {
+      const L = GRIPS.rifleL
+      // левая — на цевье, впереди магазина
+      this.place("L", tgt(fore).add(G([-0.004, -0.01, this.long ? -0.075 : 0])), G(L.F), G(L.N), V(-0.7, -1, 0.2), L.curl)
+    }
+  }
+}
+
 export class FPBody {
   constructor(side) {
     const t = TEAM[side]
@@ -881,6 +1047,68 @@ function redDotSight() {
   return g
 }
 
+// Бабочка (балисонг): клинок и вторая ручка вращаются на шарнире у основания клинка.
+// Ручка в кулаке неподвижна. Закрыто: клинок спрятан между ручками (a = b = π).
+function balisong(g, spin, model) {
+  g.updateMatrixWorld(true)
+  const inv = new T.Matrix4().copy(spin.matrixWorld).invert(),
+    meshes = []
+  model.traverse((o) => o.isMesh && meshes.push(o))
+  if (meshes.length < 2) return null
+  // клинок — деталь, что торчит вперёд (−Z), ручки — назад
+  const box = (o) => new T.Box3().setFromObject(o, true)
+  meshes.sort((p, q) => box(p).min.z - box(q).min.z)
+  const blade = meshes[0],
+    handles = meshes[1]
+  // делим ручки на две половинки по толщине (ось X)
+  const M = new T.Matrix4().multiplyMatrices(inv, handles.matrixWorld),
+    geo = handles.geometry,
+    pos = geo.attributes.position,
+    idx = geo.index ? geo.index.array : [...Array(pos.count).keys()],
+    v = V(),
+    cx = (i) => v.fromBufferAttribute(pos, i).applyMatrix4(M).x
+  let xs = []
+  for (let i = 0; i < pos.count; i += 7) xs.push(cx(i))
+  xs.sort((a, b) => a - b)
+  const mid = (xs[Math.floor(xs.length * 0.05)] + xs[Math.floor(xs.length * 0.95)]) / 2,
+    A = [],
+    B = []
+  for (let t = 0; t < idx.length; t += 3) {
+    const c = (cx(idx[t]) + cx(idx[t + 1]) + cx(idx[t + 2])) / 3
+    ;(c < mid ? A : B).push(idx[t], idx[t + 1], idx[t + 2])
+  }
+  const half = (list) => {
+    const g2 = geo.clone()
+    g2.setIndex(list)
+    const m = new T.Mesh(g2, handles.material)
+    m.applyMatrix4(M)
+    return m
+  }
+  const h1 = half(A),
+    h2 = half(B)
+  // шарнир: у основания клинка, по центру толщины
+  const bb = box(blade).applyMatrix4(inv),
+    hb = new T.Box3().setFromBufferAttribute(pos).applyMatrix4(M),
+    P = V(mid, (hb.min.y + hb.max.y) / 2, hb.min.z + 0.01),
+    pivot = new T.Group(),
+    h2pivot = new T.Group()
+  pivot.position.copy(P)
+  // клинок в системе шарнира
+  const bm = new T.Matrix4().multiplyMatrices(inv, blade.matrixWorld),
+    bladeMesh = new T.Mesh(blade.geometry, blade.material)
+  bladeMesh.applyMatrix4(bm)
+  bladeMesh.position.sub(P)
+  h2.position.sub(P)
+  h2pivot.add(h2)
+  pivot.add(bladeMesh, h2pivot)
+  spin.remove(model)
+  spin.add(h1, pivot)
+  for (const m of [h1, h2]) m.userData.keep = false
+  bladeMesh.userData.keep = true
+  void bb
+  return { pivot, h2pivot }
+}
+
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x),
   ease = (x) => ((x = clamp01(x)), x * x * (3 - 2 * x)),
   span = (t, a, b) => clamp01((t - a) / (b - a)),
@@ -928,6 +1156,12 @@ export class Viewmodel {
     if (this.fp) this.group.remove(this.fp.group)
     this.arms = null
     this.fp = null
+    if (ARMS) {
+      this.fp = new FPArms(side)
+      this.group.add(this.fp.group)
+      this.side = side
+      return
+    }
     if (BASE) {
       this.fp = new FPBody(side)
       this.group.add(this.fp.group)
@@ -973,7 +1207,11 @@ export class Viewmodel {
       spin.add(model)
       g.add(spin)
       this.spin = spin
-    } else g.add(model)
+      this.bfly = w === 3 ? balisong(g, spin, model) : null
+    } else {
+      g.add(model)
+      this.bfly = null
+    }
     const toGun = (p) => V(-p[2], p[1], p[0])
     this.gripP = toGun(m.grip)
     this.foreP = m.fore ? toGun(m.fore) : null
@@ -1005,7 +1243,7 @@ export class Viewmodel {
     const knife = !!m.knife,
       long = w < 2,
       g0 = toGun(m.grip),
-      want = m.grenade ? V(0.14, -0.15, -0.3) : knife ? V(0.16, -0.2, -0.33) : w === 1 ? V(0.16, -0.215, -0.38) : long ? V(0.15, -0.19, -0.35) : V(0.11, -0.17, -0.33),
+      want = m.grenade ? V(0.13, -0.13, -0.3) : knife ? V(0.14, -0.15, -0.31) : w === 1 ? V(0.15, -0.18, -0.38) : long ? V(0.14, -0.16, -0.35) : V(0.1, -0.125, -0.32),
       r = m.grenade ? new T.Euler(0.2, 0.2, 0.1, "YXZ") : knife ? new T.Euler(0.45, 0.45, 0.3, "YXZ") : new T.Euler(0, 0, 0, "YXZ"),
       mz = this.muzzle
     // ствол сводится в центр экрана (перекрестие) на дистанции 14 м
@@ -1144,18 +1382,33 @@ export class Viewmodel {
       let fx = 0,
         fz = 0
       const D = t.drawT
-      if (fly) {
-        // бабочка: два переворота через себя и прокрутка при доставании
+      if (fly && this.bfly) {
+        // раскрытие: клинок с ручкой вылетают вперёд, ручка делает круг и защёлкивается
+        let a = Math.PI * (1 - ease(span(D, 0.08, 0.36))),
+          b = Math.PI * (1 - ease(span(D, 0.33, 0.62)))
+        fz += Math.sin(span(D, 0.05, 0.6) * Math.PI) * 0.45
+        this.cue("flip", 0.12, D)
+        this.cue("flip", 0.36, D)
+        this.cue("lock", 0.62, D)
+        if (t.inspect >= 0) {
+          const I = t.inspect
+          // закрыть — подбросить закрытым — раскрыть — показать клинок
+          a += Math.PI * (ease(span(I, 0.55, 0.78)) - ease(span(I, 1.3, 1.56)))
+          b += Math.PI * (ease(span(I, 0.4, 0.6)) - ease(span(I, 1.52, 1.82)))
+          fx -= ease(span(I, 0.8, 1.22)) * TAU
+          fz += ease(span(I, 1.9, 2.3)) * TAU
+          for (const [n, at] of [["flip", 0.45], ["lock", 0.78], ["flip", 1.0], ["flip", 1.35], ["lock", 1.82], ["flip", 1.95]]) this.cue(n, at, I)
+        }
+        this.bfly.pivot.rotation.x = a
+        this.bfly.h2pivot.rotation.x = b
+      } else if (fly) {
         fx -= ease(span(D, 0.06, 0.62)) * 2 * TAU
         fz += ease(span(D, 0.12, 0.6)) * TAU
-        this.cue("flip", 0.2, D)
-        this.cue("flip", 0.42, D)
-        this.cue("lock", 0.6, D)
       } else {
         fz += ease(span(D, 0.08, 0.5)) * TAU
         this.cue("twirl", 0.1, D)
       }
-      if (t.inspect >= 0) {
+      if (t.inspect >= 0 && !(fly && this.bfly)) {
         const I = t.inspect
         if (fly) {
           fx -= ease(span(I, 0.45, 1.2)) * 2 * TAU

@@ -2,7 +2,7 @@
 import * as T from "./three.js"
 import { build } from "./city.js"
 import { item, names, skins, pistols } from "./models.js"
-import { Character, Viewmodel, loadSoldier } from "./character.js"
+import { Character, Viewmodel, loadSoldier, loadArms, GLOVES } from "./character.js"
 import { loadWeapons } from "./weapons.js"
 import { effects, viewFlash, SmokeCloud, grenadeMesh } from "./effects.js"
 import { sound } from "./audio.js"
@@ -138,6 +138,7 @@ const walls = await (await fetch("map.json")).json()
 const [city] = await Promise.all([
   build(world, walls, renderer, { quality: quality(), progress: (p) => ($("loadBar").style.width = 8 + p * 0.8 + "%") }),
   loadSoldier(),
+  loadArms(),
   loadWeapons().catch((e) => console.warn("weapons", e)),
 ])
 // стены карты + коллизии деталей улицы (бочки, лавки и т.п.)
@@ -179,6 +180,54 @@ const me = { x: 0, z: 19, y: 0, vy: 0, vx: 0, vz: 0, crouch: false, eye: EYE, ai
   look = { yaw: 0, pitch: 0, dyaw: 0, dpitch: 0 },
   // другие бойцы: id → { ch: Character, side, snaps, clockOff, tag, step }
   others = new Map()
+// плавающее разрешение: если кадров мало — рисуем мельче, есть запас — возвращаем
+let BASE_PR = 1
+const DYN = { k: 1, t: 0, n: 0, sum: 0, slow: 0 }
+function dynRes(ms) {
+  DYN.sum += ms
+  DYN.n++
+  if (DYN.n < 45) return
+  const avg = DYN.sum / DYN.n,
+    want = 1000 / FPS
+  DYN.n = DYN.sum = 0
+  let k = DYN.k
+  if (avg > want * 1.3) k = Math.max(0.5, k - 0.1)
+  else if (avg < want * 1.08) k = Math.min(1, k + 0.05)
+  // даже в половинном разрешении тормозит — переключаемся на «Эконом»
+  if (k <= 0.5 && avg > want * 1.3 && quality() > 0) {
+    if (++DYN.slow >= 2) {
+      $("quality").selectedIndex = 0
+      localStorage.quality = $("quality").value
+      DYN.slow = 0
+      k = 1
+      settings()
+      toast("Включён режим «Эконом» — так плавнее")
+      return
+    }
+  } else DYN.slow = 0
+  if (Math.abs(k - DYN.k) > 0.001) {
+    DYN.k = k
+    renderer.setPixelRatio(BASE_PR * k)
+    renderer.setSize(W(), H(), false)
+    post.setSize(renderer.domElement.width, renderer.domElement.height)
+  }
+}
+// «Эконом»: простые материалы без PBR (в разы легче для старых iPad), можно вернуть обратно
+// без отражённого света (IBL) простым материалам нужен рассеянный свет неба и земли
+const liteFill = new T.HemisphereLight(0xe4eeff, 0x9c8462, 2.2)
+function lightMaterials(on) {
+  if (on && !liteFill.parent) world.add(liteFill)
+  if (!on && liteFill.parent) world.remove(liteFill)
+  world.traverse((o) => {
+    if (!o.isMesh || o.isSkinnedMesh || !o.material || Array.isArray(o.material)) return
+    const m = o.material
+    if (on && (m.isMeshStandardMaterial || m.isMeshPhysicalMaterial) && !m.onBeforeCompile?.toString().includes("uniform")) {
+      const l = (m.userData.lite ||= new T.MeshLambertMaterial({ map: m.map, color: m.color, vertexColors: m.vertexColors, transparent: m.transparent, opacity: m.opacity, alphaTest: m.alphaTest, side: m.side, depthWrite: m.depthWrite, emissive: m.emissive, emissiveMap: m.emissiveMap, emissiveIntensity: m.emissiveIntensity }))
+      l.userData.pbr = m
+      o.material = l
+    } else if (!on && m.userData.pbr) o.material = m.userData.pbr
+  })
+}
 let Q = 1,
   FPS = 60,
   FOV = 72,
@@ -277,7 +326,11 @@ $("cfgNades").addEventListener("change", () => (localStorage.cfgNades = $("cfgNa
 function settings() {
   const q = quality()
   // разрешение: на экранах Retina не рисуем в полные 2×, это тяжело для видеокарты
-  renderer.setPixelRatio(Math.min(devicePixelRatio, [0.75, 1.1, 1.6][q]))
+  BASE_PR = Math.min(devicePixelRatio, [0.75, 1.1, 1.6][q])
+  renderer.setPixelRatio(BASE_PR * DYN.k)
+  lightMaterials(q === 0)
+  cam.far = q === 0 ? 140 : 500
+  cam.updateProjectionMatrix()
   post.setSamples([0, 2, 4][q])
   Q = q
   FPS = val("fps")
@@ -428,9 +481,21 @@ function buttons(id, labels, fn) {
   labels.forEach((v, i) => {
     const b = document.createElement("button")
     b.textContent = v
-    b.onclick = () => fn(i)
+    // в бою — сразу по касанию: «клик» браузер не засчитывает, если на экране лежат другие пальцы
+    if (id === "inventory") press(b, () => fn(i))
+    else b.onclick = () => fn(i)
     $(id).append(b)
   })
+}
+// кнопка, которая срабатывает сразу при касании и не мешает другим пальцам
+function press(el, fn) {
+  el.addEventListener("pointerdown", (e) => {
+    if (document.body.classList.contains("hud-editing")) return
+    e.preventDefault()
+    e.stopPropagation()
+    fn(e)
+  })
+  el.addEventListener("click", (e) => e.preventDefault())
 }
 const active = (id, n) => [...$(id).children].forEach((b, i) => b.classList.toggle("active", i === n))
 function clearGroup(group) {
@@ -477,6 +542,25 @@ buttons(
     "linear-gradient(135deg,#2d3913,#c6ff00)",
   ][i]
 })
+// перчатки: свои расцветки
+GLOVES.forEach(([name, c], i) => {
+  const b = document.createElement("button")
+  b.type = "button"
+  b.setAttribute("aria-label", name)
+  b.style.background = c == null ? "linear-gradient(135deg,#1b1c1e,#3a3b3d 60%,#c79a73)" : "linear-gradient(135deg,#" + c.toString(16).padStart(6, "0") + ",#1b1c1e 75%,#c79a73)"
+  b.onclick = () => {
+    localStorage.gloves = i
+    pickGloves()
+  }
+  $("gloves").append(b)
+})
+function pickGloves() {
+  const i = Number(localStorage.gloves || 0)
+  active("gloves", i)
+  $("glovesTitle").querySelector("span").textContent = GLOVES[i]?.[0] || ""
+  vm.fp?.setGloves?.(i)
+}
+pickGloves()
 pistols.forEach((v) => $("pistol").add(new Option(v, v)))
 $("pistol").onchange = () => {
   selected = $("pistol").selectedIndex
@@ -662,7 +746,8 @@ document.querySelector("form").onsubmit = (e) => {
   }
   connect(c)
 }
-const link = () => location.origin + location.pathname + "?join=" + code
+const SITE = "https://dmitrindm13-cpu.github.io/sirocco-duel/",
+  link = () => (location.hostname.endsWith("github.io") ? location.origin + location.pathname : SITE) + "?join=" + code
 $("copy").onclick = async () => {
   try {
     await navigator.clipboard.writeText(link())
@@ -672,17 +757,17 @@ $("copy").onclick = async () => {
   }
 }
 $("share").onclick = async () => {
-  const text = "Заходи в дуэль SIROCCO! Код комнаты: " + code
+  // прямая ссылка на игру: открывается в браузере или в установленном приложении, бот не нужен
+  const url = link(),
+    text = "Заходи в бой SIROCCO! Комната " + code + " — жми ссылку и сразу попадёшь в игру:"
   const tg = window.Telegram?.WebApp
   if (tg?.initData) {
-    // ссылка на бота: он пришлёт другу кнопку «Войти в комнату»
-    const url = "https://t.me/" + BOT + "?start=" + code
     tg.openTelegramLink("https://t.me/share/url?url=" + encodeURIComponent(url) + "&text=" + encodeURIComponent(text))
     return
   }
   if (navigator.share) {
     try {
-      await navigator.share({ title: "SIROCCO", text, url: link() })
+      await navigator.share({ title: "SIROCCO", text, url })
     } catch {}
   } else $("copy").onclick()
 }
@@ -1333,9 +1418,19 @@ function touch(id, start, move, end) {
   const el = $(id)
   let pid = null
   el.addEventListener("pointerdown", (e) => {
-    if (pid !== null) return
+    // прошлый палец мог «потеряться» (система не прислала отпускание) — новый палец главнее
+    if (pid !== null && pid !== e.pointerId) {
+      const old = pid
+      pid = null
+      try {
+        el.releasePointerCapture(old)
+      } catch {}
+      end({ pointerId: old })
+    }
     pid = e.pointerId
-    el.setPointerCapture(pid)
+    try {
+      el.setPointerCapture(pid)
+    } catch {}
     start(e)
   })
   el.addEventListener("pointermove", (e) => pid === e.pointerId && move(e))
@@ -1345,8 +1440,9 @@ function touch(id, start, move, end) {
       end(e)
     }
   }
-  el.addEventListener("lostpointercapture", stop)
-  el.addEventListener("pointercancel", stop)
+  for (const t of ["pointerup", "lostpointercapture", "pointercancel"]) el.addEventListener(t, stop)
+  window.addEventListener("pointerup", stop)
+  window.addEventListener("pointercancel", stop)
 }
 function stick(e) {
   const c = centerOf($("joy")),
@@ -1457,12 +1553,12 @@ touch(
     $("shoot").classList.remove("on")
   },
 )
-$("zoom").onclick = () => {
+press($("zoom"), () => {
   if (isKnife(gun)) return
   zoom = !zoom
   $("zoom").classList.toggle("on", zoom)
-}
-$("refill").onclick = () => reloadSeq++
+})
+press($("refill"), () => reloadSeq++)
 // мышь (захват курсора на компьютере)
 document.addEventListener("mousemove", (e) => {
   if (document.pointerLockElement && inGame) turn(e.movementX, e.movementY)
@@ -1531,6 +1627,13 @@ function resetInput() {
   center()
 }
 window.addEventListener("blur", resetInput)
+{
+  const calm = (e) => {
+    if (!inGame || e.target.closest?.("#wait, dialog, #board, #installHelp, .gear, #quit, #roomChip, #scorebar")) return
+    if (e.cancelable) e.preventDefault()
+  }
+  for (const t of ["touchstart", "touchmove", "touchend", "gesturestart", "gesturechange"]) document.addEventListener(t, calm, { passive: false })
+}
 let lock = null
 async function wake(on) {
   try {
@@ -1631,6 +1734,7 @@ function frame(t) {
   requestAnimationFrame(frame)
   if (t - last < 1000 / FPS - 1.5) return
   frameNo++
+  if (last && t - last < 250) dynRes(t - last)
   if (Q === 2 && frameNo % 3 === 0) renderer.shadowMap.needsUpdate = true
   const dt = Math.min(0.05, (t - last) / 1000 || 0.016),
     time = t / 1000

@@ -1,5 +1,5 @@
 {
-  "name": "Sirocco • Дуэль",
+  "name": "SIROCCO",
   "short_name": "Sirocco",
   "description": "Перестрелки до 6 игроков: команды 3 на 3 или каждый за себя. Играй с друзьями с телефона.",
   "lang": "ru",
@@ -7,14 +7,39 @@
   "start_url": "./",
   "scope": "./",
   "display": "fullscreen",
-  "display_override": ["fullscreen", "standalone"],
+  "display_override": [
+    "fullscreen",
+    "standalone"
+  ],
   "orientation": "landscape",
-  "categories": ["games"],
+  "categories": [
+    "games"
+  ],
   "theme_color": "#0b1118",
   "background_color": "#0b1118",
   "icons": [
-    { "src": "192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
-  ]
+    {
+      "src": "192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "launch_handler": {
+    "client_mode": [
+      "navigate-existing",
+      "auto"
+    ]
+  },
+  "handle_links": "preferred"
 }

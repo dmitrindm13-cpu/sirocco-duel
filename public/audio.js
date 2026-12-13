@@ -22,7 +22,9 @@ function impulse(sec = 1.6, decay = 3.2) {
 }
 
 // сколько записей у звука (имя + номер)
-const VARIANTS = { foot: 6, gun_ak: 2, gun_awp: 2, gun_deagle: 2, gun_heavy: 2, gun_pistol: 2, gun_silent: 2, gun_revolver: 2, gun_smg: 2, kn_slash: 3, bf_flip: 4, bf_lock: 3 }
+const VARIANTS = { foot: 6, kn_slash: 3, bf_flip: 4, bf_lock: 3 }
+// у каждого ствола одна запись — звук не «скачет» от выстрела к выстрелу
+const GUNS = ["gun_ak", "gun_awp", "gun_deagle", "gun_heavy", "gun_pistol", "gun_silent", "gun_revolver", "gun_smg"]
 export const sound = {
   get ready() {
     return !!ctx
@@ -49,6 +51,7 @@ export const sound = {
       for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1
       const list = []
       for (const [k, n] of Object.entries(VARIANTS)) for (let i = 0; i < n; i++) list.push([k + i, "m4a"])
+      for (const n of GUNS) list.push([n, "m4a"])
       for (const n of ["rl_ak_out", "rl_ak_in", "rl_ak_bolt", "rl_awp_back", "rl_awp_fwd", "rl_p_out", "rl_p_in", "rl_p_slide", "kn_draw", "kn_hit", "nade_flash0", "nade_flash1", "nade_pop", "nade_hiss", "nade_bounce", "nade_pin"]) list.push([n, "m4a"])
       for (const [name, ext] of list) {
           fetch("audio/" + name + "." + ext)
@@ -71,7 +74,7 @@ export const sound = {
     if (master) master.gain.value = v
   },
   // воспроизвести запись
-  sample(kind, gain, pan = 0, rate = 1, wet = 0.2, delay = 0) {
+  sample(kind, gain, pan = 0, rate = 1, wet = 0.2, delay = 0, jitter = 0.04) {
     if (!ctx) return false
     // несколько записей одного звука — берём случайную
     const n = VARIANTS[kind] || 2,
@@ -81,7 +84,7 @@ export const sound = {
       g = ctx.createGain(),
       p = ctx.createStereoPanner()
     src.buffer = buf
-    src.playbackRate.value = rate * (0.96 + Math.random() * 0.08)
+    src.playbackRate.value = rate * (1 - jitter + Math.random() * jitter * 2)
     p.pan.value = Math.max(-1, Math.min(1, pan))
     g.gain.value = gain
     src.connect(g).connect(p)
@@ -138,7 +141,7 @@ export const sound = {
     // настоящие записи (Freesound, CC0): AK-47, снайперская M2010, Desert Eagle, 9 мм, .357, P226 с глушителем
     const real = "gun_" + ["ak", "awp", "", "", "deagle", "pistol", "heavy", "silent", "pistol", "revolver", "smg"][i],
       rr = i === 5 ? 1.06 : i === 8 ? 0.97 : i === 10 ? 1.08 : 1
-    if (!this.sample(real, gain * (i === 7 ? 0.7 : 1.05), pan, rr, wet * (i === 1 ? 1.1 : 0.7))) this.tone(1050, 0.3, gain, { pan, wet })
+    if (!this.sample(real, gain * (i === 7 ? 0.7 : i === 1 ? 1.15 : 1.05), pan, rr, wet * (i === 1 ? 1.1 : 0.7), 0, 0.012)) this.tone(1050, 0.3, gain, { pan, wet })
     // AWP: после выстрела слышно затвор
     if (i === 1) {
       this.sample("rl_awp_back", gain * 0.55, pan, 1, 0.04, 0.42)

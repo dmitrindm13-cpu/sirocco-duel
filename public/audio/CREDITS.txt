@@ -3,16 +3,14 @@ https://creativecommons.org/publicdomain/zero/1.0/
 Обработка: вырезан фрагмент, затухание, выравнивание громкости, AAC моно 44.1 кГц.
 
 Выстрелы (Freesound, CC0):
-  gun_ak*      — «An AK-47 being shot» (855841, 855842), serøutōnin--deprivəd
-  gun_awp0     — «Sniper Shot in Field 3 (M2010 ESR)» (855608), qubodup
-  gun_awp1     — «Sniper Rifle Instant Kill Shots 01» (524739), LilMati
-  gun_deagle0, gun_heavy1 — «Magnum Research Desert Eagle» (712310), areniporgen
-  gun_deagle1  — «Desert Eagle .50AE shot» (151071), vabadus
-  gun_heavy0   — «Desert Eagle Gunshot» (330634), elliotlp
-  gun_pistol0  — «9mm pistol shot» (427592), michorvath
-  gun_pistol1, gun_smg* — «S&W M&P9 Shield: one round fired» (703342), AnthonyChan0
-  gun_silent*  — «SIG Sauer P226 (Suppressed)» (828790), areniporgen
-  gun_revolver* — «357 Magnum Revolver Gunshot» (683186), Shark_Anthony
+  gun_ak       — «An AK-47 being shot» (855842), serøutōnin--deprivəd
+  gun_awp      — смесь трёх записей: «new Barrett» (721431), the_epic1357;
+                 «FPS Sniper Shot Alt» (816113) и «Sniper Shot in Field 3 (M2010 ESR)» (855608), qubodup
+  gun_deagle   — «Desert Eagle .50AE shot» (151071), vabadus
+  gun_heavy    — «Desert Eagle Gunshot» (330634), elliotlp
+  gun_pistol, gun_smg — «S&W M&P9 Shield: one round fired» (703342), AnthonyChan0
+  gun_silent   — «SIG Sauer P226 (Suppressed)» (828790), areniporgen
+  gun_revolver — «357 Magnum Revolver Gunshot» (683186), Shark_Anthony
 
 Перезарядка (Freesound, CC0):
   rl_ak_out, rl_ak_in — «AK-47 Assault Rifle being unloaded and reloaded» (674742), serøutōnin--deprivəd
