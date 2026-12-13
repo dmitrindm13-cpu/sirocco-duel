@@ -35,8 +35,8 @@
         <button class="gear" aria-label="Настройки">⚙</button>
       </header>
       <section>
-        <div class="tag">ПРИВАТНЫЙ МАТЧ &nbsp;/&nbsp; 1 × 1 &nbsp;/&nbsp; ДО 5 ПОБЕД</div>
-        <h1>ДУЭЛЬ</h1>
+        <div class="tag">ПРИВАТНЫЙ МАТЧ &nbsp;/&nbsp; ДО 6 ИГРОКОВ &nbsp;/&nbsp; 3 × 3</div>
+        <h1>В БОЙ</h1>
         <input id="name" placeholder="Твоё имя" maxlength="14" autocomplete="off" />
         <div class="row teams">
           <button id="tide" class="active"><span>◈</span> ПРИЛИВ</button>
@@ -45,7 +45,8 @@
         <div class="row cfg">
           <select id="cfgMode" aria-label="Режим">
             <option value="rounds">Раунды</option>
-            <option value="dm">Бой насмерть</option>
+            <option value="tdm">Командный бой</option>
+            <option value="dm">Каждый за себя</option>
           </select>
           <select id="cfgArms" aria-label="Оружие">
             <option value="all">Всё оружие</option>
@@ -75,6 +76,7 @@
           /><button>Войти</button>
         </form>
         <div id="error"></div>
+        <button id="install" type="button" hidden>📲 Установить на телефон</button>
       </section>
       <aside>
         <div id="title"></div>
@@ -94,7 +96,7 @@
       </div>
       <div id="banner"><div id="bannerBig"></div><div id="bannerSmall"></div></div>
       <div id="toast"></div>
-      <div id="aim"><i></i><i></i><i></i><i></i></div>
+      <div id="aim"><i></i><i></i><i></i><i></i><b class="dot"></b><u class="ring"></u></div>
       <div id="hitmark"></div>
       <div id="dmgdir"></div>
       <div id="labels"></div>
@@ -103,14 +105,24 @@
       <div id="wait" hidden>
         <small>КОД КОМНАТЫ</small>
         <div id="roomCode">----</div>
-        <p>Скажи этот код второму игроку.<br />Он вводит его и жмёт «Войти».</p>
+        <p>Позови друзей — до 6 человек, команды до 3 на 3.<br />Они вводят код и жмут «Войти».</p>
         <div class="row">
           <button id="share">Поделиться</button><button id="copy">Скопировать ссылку</button>
         </div>
         <small class="hint">Пока ждёшь — можно побегать и пострелять</small>
+        <button id="waitClose" class="ghost">Закрыть</button>
+      </div>
+      <div id="feed"></div>
+      <div id="specInfo" hidden></div>
+      <div id="board" hidden>
+        <table>
+          <thead><tr><th></th><th>Игрок</th><th>Убил</th><th>Погиб</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <small>Tab или нажми на счёт</small>
       </div>
       <div id="net" hidden>Связь…</div>
-      <button class="gear" aria-label="Настройки">⚙</button><button id="quit">Выйти</button>
+      <button class="gear" aria-label="Настройки">⚙</button><button id="quit">Выйти</button><button id="roomChip">Комната</button>
       <div id="joy"><div></div></div>
       <div id="hp"><b>✚</b><span id="hpNum">100</span><div class="hpbar"><div id="hpBar"></div></div></div>
       <div id="ammo"><span id="ammoNum">24</span><small id="ammoMax">/ ∞</small><div id="gunName">AK</div></div>
@@ -141,7 +153,32 @@
       <label>Угол обзора<input id="fov" type="range" min="55" max="90" value="72" /></label>
       <label>Громкость<input id="vol" type="range" value="70" /></label>
       <label>Размер кнопок<input id="size" type="range" min="70" max="130" value="100" /></label>
-      <label>Цвет прицела<input id="color" type="color" value="#aaff3c" /></label>
+      <details id="crossBox">
+        <summary>Прицел — цвет, форма, размер</summary>
+        <div id="crossPreview"><div class="aimbox"><i></i><i></i><i></i><i></i><b class="dot"></b><u class="ring"></u></div></div>
+        <label>Форма<select id="xStyle">
+            <option value="cross">Крест</option>
+            <option value="crossdot">Крест с точкой</option>
+            <option value="dot">Точка</option>
+            <option value="circle">Круг</option>
+            <option value="t">Буква Т</option>
+          </select></label>
+        <label>Цвет<input id="color" type="color" value="#aaff3c" /></label>
+        <div class="swatches" id="xSwatches"></div>
+        <label>Длина<input id="xLen" type="range" min="2" max="24" value="8" /></label>
+        <label>Толщина<input id="xThick" type="range" min="1" max="6" value="2" /></label>
+        <label>Зазор<input id="xGap" type="range" min="0" max="14" value="3" /></label>
+        <label>Прозрачность<input id="xAlpha" type="range" min="30" max="100" value="100" /></label>
+        <label>Обводка<select id="xOutline">
+            <option value="1">Вкл</option>
+            <option value="0">Выкл</option>
+          </select></label>
+        <label>Расходится при разбросе<select id="xDyn">
+            <option value="1">Да</option>
+            <option value="0">Нет</option>
+          </select></label>
+        <button type="button" id="xReset" class="ghost">Сбросить прицел</button>
+      </details>
       <label>Кровь<select id="blood">
           <option>Вкл</option>
           <option>Выкл</option>
@@ -151,7 +188,7 @@
           <option>Вкл</option>
         </select></label>
       <button id="editHud" type="button">Настроить кнопки</button>
-      <p class="credits">Модели, текстуры и звуки: Poly Haven, Quaternius, Sketchfab (so_O, ParaBellis69, ELIZION, frobin, michaelkarel — CC BY 4.0), OpenGameArt. <a href="assets/CREDITS.txt" target="_blank">Подробно</a></p>
+      <p class="credits">Модели, текстуры и звуки: Poly Haven, Quaternius, Sketchfab (so_O, ParaBellis69, ELIZION, frobin, michaelkarel — CC BY 4.0), Freesound и OpenGameArt (CC0). <a href="audio/CREDITS.txt" target="_blank">Звуки</a> · <a href="assets/CREDITS.txt" target="_blank">Подробно</a></p>
       <button id="done">Готово</button>
     </dialog>
     <div id="hudEdit" hidden>
@@ -160,6 +197,16 @@
         <label class="sz">Размер <input id="hudSize" type="range" min="50" max="180" value="100" /></label>
         <button id="hudReset" type="button">Сброс</button>
         <button id="hudDone" type="button">Готово</button>
+      </div>
+    </div>
+    <div id="installHelp" hidden>
+      <div class="card">
+        <h3>Установить SIROCCO</h3>
+        <ol id="installSteps"></ol>
+        <div class="row">
+          <button id="installCopy" type="button">Скопировать ссылку</button>
+          <button id="installClose" type="button">Понятно</button>
+        </div>
       </div>
     </div>
     <div id="rotate"><div>⟳</div>Поверни телефон горизонтально</div>

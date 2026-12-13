@@ -290,6 +290,24 @@ const _q = new T.Quaternion(),
   _v3 = V(),
   _v4 = V()
 // поворот кости так, чтобы направление from (мир) стало to (мир)
+// Микшер не перезаписывает кость, если значение анимации не изменилось (статичная поза
+// прицеливания). Наши доводки (IK рук, поворот корпуса) тогда копились бы кадр за кадром —
+// корпус раскручивался волчком. Перед каждым кадром возвращаем чистую позу.
+class PoseGuard {
+  constructor(bones) {
+    this.bones = bones.filter(Boolean)
+    this.q = this.bones.map((b) => b.quaternion.clone())
+    this.ready = false
+  }
+  restore() {
+    if (this.ready) this.bones.forEach((b, i) => b.quaternion.copy(this.q[i]))
+  }
+  save() {
+    this.bones.forEach((b, i) => this.q[i].copy(b.quaternion))
+    this.ready = true
+  }
+}
+const GUARDED = ["DEF-hips", "DEF-spine.001", "DEF-spine.003", "DEF-upper_arm.L", "DEF-upper_arm.R", "DEF-forearm.L", "DEF-forearm.R", "DEF-hand.L", "DEF-hand.R"]
 function rotWorld(bone, axis, angle) {
   _q.setFromAxisAngle(axis, angle)
   bone.parent.getWorldQuaternion(_q2)
@@ -583,7 +601,10 @@ export class Character {
     this.later = this.later.filter((l) => l[1] > 0)
     this.wasReloading = s.reloading
     this.lastHp = s.hp
+    if (!this.guard) this.guard = new PoseGuard(GUARDED.map((n) => this.bone(n)))
+    this.guard.restore()
     this.mixer.update(dt)
+    this.guard.save()
     r.updateMatrixWorld(true)
     // поворот таза к направлению движения, корпус смотрит в прицел
     if (!this.dead && Math.abs(this.strafe) > 0.01) {
@@ -702,6 +723,20 @@ export class FPBody {
     this.LR = new T.Matrix4().copy(hR.matrixWorld).invert().multiply(hL.matrixWorld)
     // голову прячем
     this.b("DEF-head").scale.setScalar(0.001)
+    // пальцы: запоминаем исходную позу, каждый кадр сгибаем в кулак вокруг рукояти
+    this.fingers = []
+    model.traverse((o) => {
+      const m = o.isBone && o.name.match(/f_(index|middle|ring|pinky)0([123])([RL])$|thumb0([23])([RL])$/)
+      if (m) this.fingers.push({ bone: o, rest: o.quaternion.clone(), thumb: !!m[4], side: m[3] || m[5], idx: m[1] === "index" })
+    })
+  }
+  // сгиб пальцев: 1 — кулак, 0 — ладонь раскрыта
+  grip(right, left) {
+    for (const f of this.fingers) {
+      const k = f.side === "R" ? right : left
+      _q.setFromAxisAngle(_v4.set(1, 0, 0), (f.thumb ? 0.55 : f.idx && f.side === "R" ? 0.85 : 1.1) * k)
+      f.bone.quaternion.copy(f.rest).multiply(_q)
+    }
   }
   setHand(hand, q) {
     hand.parent.getWorldQuaternion(_q2)
@@ -723,7 +758,10 @@ export class FPBody {
   }
   // gun — группа оружия, grip/fore — точки в её координатах
   solve(gun, grip, fore, mode, mag, rl, dt) {
+    if (!this.guard) this.guard = new PoseGuard(GUARDED.slice(3).map((n) => this.b(n)))
+    this.guard.restore()
     this.mixer.update(dt)
+    this.guard.save()
     for (const n of ["DEF-forearm.R", "DEF-forearm.L", "DEF-hand.R", "DEF-hand.L"]) this.b(n).scale.set(1, 1, 1)
     this.b("DEF-head").scale.setScalar(0.001)
     this.group.updateMatrixWorld(true)
@@ -731,9 +769,9 @@ export class FPBody {
       hR = this.b("DEF-hand.R"),
       hL = this.b("DEF-hand.L"),
       sc = hR.getWorldScale(_v4).x
-    // правая рука на рукояти
+    // правая рука на рукояти (рукоять — внутри кулака, а не под ладонью)
     const qR = gq.clone().multiply(this.qR),
-      gripW = gun.localToWorld(grip.clone()),
+      gripW = gun.localToWorld(grip.clone().add(_v1.set(0, mode === "knife" ? 0.02 : 0.045, 0))),
       wristR = gripW.clone().sub(this.gR.clone().multiplyScalar(sc).applyQuaternion(qR))
     this.reach(this.b("DEF-upper_arm.R"), this.b("DEF-forearm.R"), hR, wristR, V(0.6, -1, 0.4))
     this.setHand(hR, qR)
@@ -747,7 +785,9 @@ export class FPBody {
         tgt = gun.localToWorld(mag.clone()).add(V(-0.05 * k, -0.32 * k, 0.05 * k))
       } else tgt = V(-0.28, -0.75, -0.05)
       this.reach(upL, foL, hL, tgt, V(-0.6, -1, 0.3))
+      this.grip(1, 0.35)
     } else if (mode === "pistol") {
+      this.grip(1, 1)
       // левая обхватывает правую, как в позе калибровки
       const m = _m4.copy(hR.matrixWorld).multiply(this.LR),
         p = V().setFromMatrixPosition(m),
@@ -761,11 +801,91 @@ export class FPBody {
         wristL = foreW.clone().sub(this.gL.clone().multiplyScalar(sc).applyQuaternion(qL))
       this.reach(upL, foL, hL, wristL, V(-0.7, -1, 0.2))
       this.setHand(hL, qL)
+      this.grip(1, 0.8)
     }
+    // кисти чуть меньше — у модели они крупные
+    hR.scale.multiplyScalar(0.86)
+    hL.scale.multiplyScalar(0.86)
+    this.group.updateMatrixWorld(true)
   }
 }
 
 // Руки и оружие от первого лица
+// Коллиматорный прицел с красной точкой (для AK). Координаты — в системе оружия:
+// ствол смотрит в −Z, верх крышки ствольной коробки на высоте ~0.13.
+export const DOT = V(0, 0.153, 0.112)
+function redDotSight() {
+  const g = new T.Group(),
+    metal = new T.MeshStandardMaterial({ color: 0x16181b, roughness: 0.42, metalness: 0.8 }),
+    rubber = new T.MeshStandardMaterial({ color: 0x0b0c0d, roughness: 0.9 })
+  // крепление на крышку
+  const base = new T.Mesh(new RB(0.03, 0.012, 0.1, 2, 0.003), metal)
+  base.position.set(0, 0.126, DOT.z + 0.004)
+  const riser = new T.Mesh(new RB(0.022, 0.008, 0.028, 2, 0.002), metal)
+  riser.position.set(0, 0.135, DOT.z + 0.002)
+  // корпус-рамка вокруг стекла
+  const rr = (sh, x, y, w, h, r) => {
+    sh.moveTo(x + r, y)
+    sh.lineTo(x + w - r, y)
+    sh.quadraticCurveTo(x + w, y, x + w, y + r)
+    sh.lineTo(x + w, y + h - r)
+    sh.quadraticCurveTo(x + w, y + h, x + w - r, y + h)
+    sh.lineTo(x + r, y + h)
+    sh.quadraticCurveTo(x, y + h, x, y + h - r)
+    sh.lineTo(x, y + r)
+    sh.quadraticCurveTo(x, y, x + r, y)
+  }
+  const shape = new T.Shape()
+  rr(shape, -0.0185, -0.0165, 0.037, 0.033, 0.007)
+  const hole = new T.Path()
+  rr(hole, -0.0155, -0.0135, 0.031, 0.027, 0.005)
+  shape.holes.push(hole)
+  const frame = new T.Mesh(new T.ExtrudeGeometry(shape, { depth: 0.03, bevelEnabled: true, bevelSize: 0.0012, bevelThickness: 0.0012, bevelSegments: 2, curveSegments: 6 }), metal)
+  frame.position.set(0, DOT.y, DOT.z - 0.012)
+  // наглазник-бленда сзади
+  const hood = new T.Mesh(new T.ExtrudeGeometry(shape, { depth: 0.006, bevelEnabled: false, curveSegments: 6 }), rubber)
+  hood.position.set(0, DOT.y, DOT.z + 0.019)
+  // стекло с лёгким голубым напылением
+  const glass = new T.Mesh(
+    new T.PlaneGeometry(0.03, 0.026),
+    new T.MeshPhysicalMaterial({ color: 0x9fd8ff, transparent: true, opacity: 0.14, roughness: 0.04, metalness: 0, envMapIntensity: 2, depthWrite: false }),
+  )
+  glass.position.set(0, DOT.y, DOT.z - 0.006)
+  // регулятор яркости сбоку
+  const knob = new T.Mesh(new T.CylinderGeometry(0.0065, 0.0065, 0.009, 18), metal)
+  knob.rotation.z = Math.PI / 2
+  knob.position.set(0.024, DOT.y - 0.002, DOT.z + 0.002)
+  // красная точка (видна только при прицеливании) и её ореол
+  const dot = new T.Mesh(
+    new T.CircleGeometry(0.00085, 20),
+    new T.MeshBasicMaterial({ color: new T.Color(6, 0.35, 0.2), toneMapped: false, transparent: true, depthTest: false }),
+  )
+  dot.position.set(0, DOT.y, DOT.z - 0.005)
+  dot.renderOrder = 10
+  const halo = new T.Mesh(
+    new T.CircleGeometry(0.0028, 24),
+    new T.ShaderMaterial({
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+      blending: T.AdditiveBlending,
+      vertexShader: "varying vec2 p;void main(){p=position.xy/0.0028;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
+      fragmentShader: "varying vec2 p;void main(){float d=length(p);gl_FragColor=vec4(vec3(1.6,.12,.06)*exp(-d*d*5.),1.);}",
+    }),
+  )
+  halo.position.copy(dot.position)
+  halo.renderOrder = 9
+  g.add(base, riser, frame, hood, glass, knob, dot, halo)
+  g.userData.dot = [dot, halo]
+  g.traverse((o) => o.isMesh && (o.userData.keep = false))
+  return g
+}
+
+const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x),
+  ease = (x) => ((x = clamp01(x)), x * x * (3 - 2 * x)),
+  span = (t, a, b) => clamp01((t - a) / (b - a)),
+  TAU = Math.PI * 2
+
 export class Viewmodel {
   constructor() {
     this.group = new T.Group()
@@ -784,8 +904,24 @@ export class Viewmodel {
       lag: V(),
       bob: 0,
       ads: 0,
+      drawT: 9,
+      inspect: -1,
+      slashDir: 1,
     }
     this.flash = null
+    this.onCue = null // звуки трюков (щелчки бабочки и т.п.)
+  }
+  // осмотр оружия (трюки ножом, показать скин)
+  inspect() {
+    if (!this.meta || this.meta.grenade) return
+    this.t.inspect = 0
+    this.cues = new Set()
+  }
+  cue(name, at, t) {
+    if (t >= at && !this.cues.has(name + at)) {
+      this.cues.add(name + at)
+      this.onCue?.(name)
+    }
   }
   build(side) {
     if (this.arms) for (const a of this.arms) this.group.remove(a.upper)
@@ -827,7 +963,17 @@ export class Viewmodel {
       m = nade ? { grip: [0, -0.02, 0], knife: true, grenade: true } : model.userData.meta
     if (nade) model.scale.setScalar(1.15)
     else model.rotation.y = -Math.PI / 2
-    g.add(model)
+    // нож крутится в пальцах вокруг точки хвата
+    this.spin = null
+    if (m.knife && !m.grenade) {
+      const spin = new T.Group(),
+        gp = V(-m.grip[2], m.grip[1], m.grip[0])
+      spin.position.copy(gp)
+      model.position.sub(gp)
+      spin.add(model)
+      g.add(spin)
+      this.spin = spin
+    } else g.add(model)
     const toGun = (p) => V(-p[2], p[1], p[0])
     this.gripP = toGun(m.grip)
     this.foreP = m.fore ? toGun(m.fore) : null
@@ -875,13 +1021,29 @@ export class Viewmodel {
     }
     this.base = { p: want.clone().sub(g0.clone().applyEuler(r)), r }
     this.holder.rotation.order = "YXZ"
-    // прицеливание: оружие по центру, мушка на линии взгляда
-    this.adsPos = long ? V(0, -0.052, -0.36 - g0.z * 0.4) : V(0, -0.066, -0.3 - g0.z)
+    // прицеливание: линия прицела точно на оси взгляда
+    this.sight = null
+    if (w === 0) {
+      // AK: коллиматор, глаз в 19 см за стеклом
+      this.sight = redDotSight()
+      g.add(this.sight)
+      this.adsPos = V(-DOT.x, -DOT.y, -0.24 - DOT.z)
+    } else if (m.pistol) {
+      // пистолет на вытянутых руках: верх мушки ровно в центре
+      g.updateMatrixWorld(true)
+      const bb = new T.Box3().setFromObject(model, true)
+      this.adsPos = V(0, -(bb.max.y + 0.0015), -0.3 - bb.max.z)
+    } else this.adsPos = long ? V(0, -0.052, -0.36 - g0.z * 0.4) : V(0, -0.066, -0.3 - g0.z)
     g.position.set(0, 0, 0)
     this.gun = g
     this.model = model
     this.holder.add(g)
-    if (changed) this.t.draw = 0
+    if (changed) {
+      this.t.draw = 0
+      this.t.drawT = 0
+      this.t.inspect = -1
+      this.cues = new Set()
+    }
     if (this.flash) g.add(this.flash)
     if (this.flash && this.muzzle) this.flash.position.copy(this.muzzle)
   }
@@ -894,7 +1056,11 @@ export class Viewmodel {
   }
   shoot() {
     this.t.kick = 1
-    if (this.meta?.knife) this.t.slash = 1
+    this.t.inspect = -1
+    if (this.meta?.knife) {
+      this.t.slash = 1
+      this.t.slashDir = -this.t.slashDir
+    }
   }
   // o: {dt, time, moving, speed, reload (0..1 или -1), zoom, dyaw, dpitch, dead}
   update(o) {
@@ -904,7 +1070,11 @@ export class Viewmodel {
     t.kick = Math.max(0, t.kick - dt * (this.weapon === 1 ? 3 : 9))
     t.slash = Math.max(0, t.slash - dt * 3.2)
     t.draw = Math.min(1, t.draw + dt * 3)
+    t.drawT += dt
+    if (t.inspect >= 0) t.inspect += dt
+    if (o.reload >= 0 || o.zoom || o.moving) t.inspect = -1
     t.ads += ((o.zoom && !this.meta.knife ? 1 : 0) - t.ads) * Math.min(1, dt * 14)
+    if (this.sight) for (const d of this.sight.userData.dot) d.visible = t.ads > 0.75
     t.bob += dt * (o.moving ? 9.5 : 2)
     // инерция при повороте
     t.lag.x += (-o.dyaw * 0.9 - t.lag.x) * Math.min(1, dt * 10)
@@ -934,12 +1104,81 @@ export class Viewmodel {
       h.position.x -= push * 0.05
     }
     this.gun.visible = !this.hideGun
-    const slash = Math.sin(t.slash * Math.PI)
+    // удар ножом: взмах по дуге справа налево / слева направо, с выпадом вперёд
+    let sx = 0,
+      sy = 0,
+      sz = 0,
+      rx = 0,
+      ry = 0,
+      rz = 0
+    if (this.meta.knife && !this.meta.grenade && t.slash > 0) {
+      const p = 1 - t.slash,
+        env = Math.sin(clamp01(p * 1.15) * Math.PI),
+        sw = (ease(p * 1.3) - 0.5) * 2,
+        d = t.slashDir
+      sx = -d * sw * 0.13 * env
+      sy = 0.035 * env - 0.035 * sw * d * env
+      sz = -0.07 * env
+      ry = d * sw * 0.85 * env
+      rz = d * 0.75 * env
+      rx = -0.35 * env
+    }
+    // осмотр
+    const knife = this.meta.knife && !this.meta.grenade,
+      fly = this.weapon === 3
+    if (t.inspect >= 0) {
+      const T0 = t.inspect,
+        dur = fly ? 2.5 : knife ? 2.2 : 2.0,
+        show = ease(span(T0, 0, 0.35)) - ease(span(T0, dur - 0.4, dur))
+      sx -= 0.06 * show
+      sy += 0.035 * show
+      sz += 0.03 * show
+      ry += (knife ? 0.75 : 0.95) * show
+      rz -= (knife ? 0.5 : 0.35) * show
+      rx += 0.2 * show
+      if (!knife) rz += 0.55 * (ease(span(T0, 0.8, 1.1)) - ease(span(T0, 1.3, 1.6)))
+      if (T0 > dur) t.inspect = -1
+    }
+    // трюки ножа в пальцах: достать и осмотр
+    if (this.spin) {
+      let fx = 0,
+        fz = 0
+      const D = t.drawT
+      if (fly) {
+        // бабочка: два переворота через себя и прокрутка при доставании
+        fx -= ease(span(D, 0.06, 0.62)) * 2 * TAU
+        fz += ease(span(D, 0.12, 0.6)) * TAU
+        this.cue("flip", 0.2, D)
+        this.cue("flip", 0.42, D)
+        this.cue("lock", 0.6, D)
+      } else {
+        fz += ease(span(D, 0.08, 0.5)) * TAU
+        this.cue("twirl", 0.1, D)
+      }
+      if (t.inspect >= 0) {
+        const I = t.inspect
+        if (fly) {
+          fx -= ease(span(I, 0.45, 1.2)) * 2 * TAU
+          fz += ease(span(I, 0.55, 1.1)) * TAU + ease(span(I, 1.35, 1.7)) * Math.PI + ease(span(I, 1.85, 2.15)) * Math.PI
+          for (const at of [0.55, 0.85, 1.15, 1.6, 2.05]) this.cue(at < 1.2 ? "flip" : "lock", at, I)
+        } else {
+          fz += ease(span(I, 0.5, 0.9)) * Math.PI + ease(span(I, 1.2, 1.7)) * Math.PI
+          this.cue("twirl", 0.5, I)
+          this.cue("twirl", 1.2, I)
+        }
+      }
+      this.spin.rotation.set(fx, 0, fz)
+    }
+    h.position.x += sx
+    h.position.y += sy
+    h.position.z += sz
     h.rotation.set(
-      b.r.x * (1 - ads) + t.kick * (this.weapon === 1 ? 0.18 : 0.09) - (1 - draw) * 0.9 + rk * 0.35 + t.lag.y + (this.meta.knife ? -slash * 0.9 : 0),
-      b.r.y * (1 - ads) + t.lag.x + (this.meta.knife ? slash * 1.2 : 0),
-      b.r.z * (1 - ads) + rk * 0.7 + t.lag.x * 0.6 + (this.meta.knife ? slash * 0.8 : 0),
+      b.r.x * (1 - ads) + t.kick * (this.weapon === 1 ? 0.18 : 0.09) * (this.meta.knife ? 0 : 1) - (1 - draw) * 0.9 + rk * 0.35 + t.lag.y + rx,
+      b.r.y * (1 - ads) + t.lag.x + ry,
+      b.r.z * (1 - ads) + rk * 0.7 + t.lag.x * 0.6 + rz,
     )
+    // в прицеливании плечи ниже — руки идут снизу, а не поперёк экрана
+    if (this.fp) this.fp.group.position.set(0, -0.1 * ads, 0.06 * ads)
     this.group.updateMatrixWorld(true)
     if (this.fp) {
       const mode = this.meta.knife ? "knife" : this.meta.pistol ? "pistol" : "rifle"

@@ -1,7 +1,7 @@
 {
   "name": "Sirocco • Дуэль",
   "short_name": "Sirocco",
-  "description": "Дуэль 1 на 1 для двоих на телефонах в одной Wi-Fi сети",
+  "description": "Перестрелки до 6 игроков: команды 3 на 3 или каждый за себя. Играй с друзьями с телефона.",
   "lang": "ru",
   "id": "./",
   "start_url": "./",
@@ -9,6 +9,7 @@
   "display": "fullscreen",
   "display_override": ["fullscreen", "standalone"],
   "orientation": "landscape",
+  "categories": ["games"],
   "theme_color": "#0b1118",
   "background_color": "#0b1118",
   "icons": [

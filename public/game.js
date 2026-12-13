@@ -7,7 +7,7 @@ import { loadWeapons } from "./weapons.js"
 import { effects, viewFlash, SmokeCloud, grenadeMesh } from "./effects.js"
 import { sound } from "./audio.js"
 import { Post } from "./post.js"
-import { ARMS, normConfig, expandMap, clear3, setWalls, slide, STATS, isKnife, speedOf, EYE, CROUCH_EYE, LEAN, eyeOf, clear as lineClear, WIN } from "./sim.js"
+import { ARMS, normConfig, expandMap, clear3, setWalls, slide, STATS, isKnife, speedOf, EYE, CROUCH_EYE, LEAN, eyeOf, clear as lineClear, WIN, spreadOf, bloomStep, coolBloom } from "./sim.js"
 import { host, join, ticker } from "./net.js"
 
 const $ = (id) => document.getElementById(id),
@@ -27,6 +27,27 @@ for (const e of dialog.querySelectorAll("input,select")) {
     localStorage[e.id] = e.value
     settings()
   })
+}
+// прицел по умолчанию и быстрые цвета
+const CROSS = { gap: 3, dyn: true },
+  CROSS_DEF = { xStyle: "cross", color: "#aaff3c", xLen: 8, xThick: 2, xGap: 3, xAlpha: 100, xOutline: "1", xDyn: "1" }
+for (const c of ["#aaff3c", "#00ffd5", "#ffffff", "#ff3b3b", "#ffe14d", "#ff5cf0"]) {
+  const b = document.createElement("button")
+  b.type = "button"
+  b.style.background = c
+  b.onclick = () => {
+    $("color").value = c
+    localStorage.color = c
+    settings()
+  }
+  $("xSwatches").append(b)
+}
+$("xReset").onclick = () => {
+  for (const [k, v] of Object.entries(CROSS_DEF)) {
+    $(k).value = v
+    localStorage[k] = v
+  }
+  settings()
 }
 const val = (id) => Number($(id).value),
   quality = () => $("quality").selectedIndex
@@ -137,6 +158,7 @@ const vm = new Viewmodel(),
   hero = new T.Group()
 overlay.add(vm.group, hero)
 vm.attachFlash(vflash)
+vm.onCue = (n) => sound.knifeTrick?.(n)
 const fx = effects(world, overlay)
 const flashLight = new T.PointLight(0xffa850, 0, 9, 1.8)
 world.add(flashLight)
@@ -150,11 +172,13 @@ let skin = Number(localStorage.skin ?? 1),
   state = null,
   round = -1,
   code = "",
-  remote = null,
-  remoteSide = -1
+  myId = 0,
+  specId = -1,
+  deadT = 0
 const me = { x: 0, z: 19, y: 0, vy: 0, vx: 0, vz: 0, crouch: false, eye: EYE, air: false, lean: 0 },
-  snaps = [],
-  look = { yaw: 0, pitch: 0, dyaw: 0, dpitch: 0 }
+  look = { yaw: 0, pitch: 0, dyaw: 0, dpitch: 0 },
+  // другие бойцы: id → { ch: Character, side, snaps, clockOff, tag, step }
+  others = new Map()
 let Q = 1,
   FPS = 60,
   FOV = 72,
@@ -162,9 +186,49 @@ let Q = 1,
   lastGap = -1,
   lastFog = -1,
   lastBlind = -1
-let clockOff = null,
-  killSeen = null,
-  cfg = normConfig()
+let cfg = normConfig()
+// отдача: прицел уходит вверх и в стороны, после очереди возвращается
+const recoil = { p: 0, y: 0, n: 0, last: 0, bloom: 0, rezoom: 0 }
+function kickView(w) {
+  if (isKnife(w)) return
+  const now = performance.now()
+  if (now - recoil.last > 350) recoil.n = 0
+  recoil.bloom = coolBloom(recoil.bloom, (now - recoil.last) / 1000) + bloomStep(w)
+  recoil.n++
+  recoil.last = now
+  const n = recoil.n
+  let v, h
+  if (w === 0) {
+    // AK: первый выстрел почти без увода, дальше подъём, потом качает влево-вправо
+    v = n === 1 ? 0.007 : n < 10 ? 0.0165 : 0.0045
+    h = n < 6 ? (Math.random() - 0.5) * 0.004 : 0.012 * Math.sin(n * 0.55) + (Math.random() - 0.5) * 0.005
+  } else if (w === 1) {
+    v = 0.08
+    h = (Math.random() - 0.5) * 0.02
+    // AWP: после выстрела прицел слетает, после перезарядки затвора — снова в оптику
+    if (zoom) {
+      zoom = false
+      recoil.rezoom = now + 1080
+    }
+  } else if (w === 10) {
+    v = n === 1 ? 0.008 : 0.0115
+    h = (Math.random() - 0.5) * 0.009
+  } else {
+    v = { 4: 0.055, 5: 0.022, 6: 0.042, 7: 0.014, 8: 0.02, 9: 0.065 }[w] || 0.03
+    h = (Math.random() - 0.5) * v * 0.4
+  }
+  const k = (zoom ? 0.8 : 1) * (me.crouch ? 0.85 : 1)
+  recoil.p = Math.min(0.34, recoil.p + v * k)
+  recoil.y += h * k
+}
+const TEAM_NAME = ["ПРИЛИВ", "ИСКРА"],
+  TEAM_COLOR = ["#8fe6ff", "#ffb48a"],
+  GUN_NAME = ["AK", "AWP", "M9", "Бабочка", "Deagle", "Compact", "Heavy", "Silent", "Competition", "Revolver", "Machine"]
+const enemyOf = (p) => p && p.id !== myId && (cfg.mode === "dm" || p.side !== side)
+function viableNow(s) {
+  const ps = s.players.filter(Boolean)
+  return cfg.mode === "dm" ? ps.length >= 2 : ps.some((p) => p.side === 0) && ps.some((p) => p.side === 1)
+}
 function readConfig() {
   return normConfig({ mode: $("cfgMode").value, arms: $("cfgArms").value, win: +$("cfgWin").value, nades: $("cfgNades").checked })
 }
@@ -197,7 +261,7 @@ let mx = 0,
   lastStep = 0,
   lastRemoteStep = 0,
   reloadStart = 0,
-  ping = { t: 0, x: 0, z: 0 },
+  specNext = false,
   moving = false,
   inGame = false,
   bannerTimer = 0,
@@ -238,7 +302,21 @@ function settings() {
   handCam.aspect = cam.aspect = W() / H()
   handCam.updateProjectionMatrix()
   document.body.style.setProperty("--s", val("size") / 100)
-  document.body.style.setProperty("--cross", $("color").value)
+  // прицел: цвет, форма, размеры
+  const bs = document.body.style
+  bs.setProperty("--cross", $("color").value)
+  bs.setProperty("--cl", val("xLen") + "px")
+  bs.setProperty("--ct", val("xThick") + "px")
+  bs.setProperty("--co", val("xAlpha") / 100)
+  CROSS.gap = val("xGap")
+  CROSS.dyn = $("xDyn").value === "1"
+  for (const el of [$("aim"), document.querySelector(".aimbox")]) {
+    el.classList.remove("x-cross", "x-crossdot", "x-dot", "x-circle", "x-t")
+    el.classList.add("x-" + $("xStyle").value)
+    el.classList.toggle("outline", $("xOutline").value === "1")
+  }
+  document.querySelector(".aimbox").style.setProperty("--gap", CROSS.gap + 2 + "px")
+  lastGap = -1
   sound.setVolume(val("vol") / 100)
   $("fpsMeter").hidden = $("showfps").selectedIndex === 0
 }
@@ -433,7 +511,7 @@ function equip(i, force = false) {
   // 5 — дымовая, 6 — слеповая: граната в руку
   if (i === 5 || i === 6) {
     const t = i - 5,
-      mine = state?.players[side]
+      mine = state?.players[myId]
     if (!mine || !(mine.nades?.[t] > 0) || throwT >= 0) return
     nadeSel = t
     zoom = false
@@ -454,14 +532,18 @@ function equip(i, force = false) {
     if (!force) return
     i = allow[0] === 4 ? 4 + selected : allow[0]
   }
-  if (i === gun && !force && nadeSel < 0) return
+  // то же оружие ещё раз — осмотр (трюки ножом, показать скин)
+  if (i === gun && !force && nadeSel < 0) {
+    vm.inspect()
+    return
+  }
   nadeSel = -1
   gun = i
   zoom = false
   $("zoom").classList.remove("on")
   active("inventory", Math.min(4, i))
   vm.setWeapon(i, skin, side)
-  if (!force) sound.draw(isKnife(i))
+  if (!force) sound.draw(isKnife(i), i)
   $("gunName").textContent = i >= 4 ? pistols[i - 4] : names[i]
   $("aim").classList.toggle("knife", isKnife(i))
 }
@@ -494,15 +576,18 @@ function onEvent(e) {
   if (e.type === "open") {
     code = e.code
     side = e.side
+    myId = e.id ?? 0
     enterGame()
   } else if (e.type === "guest") {
-    toast(e.rejoin ? "Соперник вернулся" : "Соперник в игре!")
+    if (e.rejoin) toast((e.name || "Игрок") + " вернулся")
   } else if (e.type === "lost") {
-    $("net").hidden = false
+    // у хоста отвалился гость — ждём его; у гостя пропал хост — значок связи
+    if (!net?.isHost) $("net").hidden = false
   } else if (e.type === "back") {
     $("net").hidden = true
+    if (e.id !== undefined) myId = e.id
   } else if (e.type === "left") {
-    toast("Соперник вышел")
+    // сообщение покажет общий список игроков
   } else if (e.type === "status") {
     $("error").textContent = e.text
   } else if (e.type === "error") {
@@ -524,12 +609,14 @@ function enterGame() {
   $("home").hidden = true
   $("game").hidden = false
   $("roomCode").textContent = code
+  $("roomChip").textContent = "Комната " + code + " · позвать"
+  $("wait").dataset.closed = "0"
   $("wait").hidden = !net?.isHost
   $("net").hidden = true
   equip(0, true)
   vm.t.draw = 0
-  clockOff = null
-  snaps.length = 0
+  clearOthers()
+  $("feed").innerHTML = ""
   sound.ambience(true)
   wake(true)
   try {
@@ -557,11 +644,8 @@ function exit(message = "") {
   $("home").hidden = false
   $("error").className = ""
   $("error").textContent = message
-  if (remote) {
-    world.remove(remote.root)
-    remote.dispose()
-    remote = null
-  }
+  clearOthers()
+  $("board").hidden = true
   sound.ambience(false)
   wake(false)
   post.final.uniforms.scope.value = 0
@@ -614,7 +698,74 @@ if (params.has("join")) {
       }
     }, 600)
 }
+// ---------- установка на телефон
+let installEvt = null
+const standalone = () => matchMedia("(display-mode: standalone)").matches || matchMedia("(display-mode: fullscreen)").matches || navigator.standalone === true,
+  UA = navigator.userAgent,
+  isIOS = /iPhone|iPad|iPod/.test(UA) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1),
+  inAppBrowser = /FBAN|FBAV|Instagram|Line\/|VKClient|; wv\)/i.test(UA)
+const tgHome = () => {
+  const tg = window.Telegram?.WebApp
+  return !!(tg?.initData && tg.isVersionAtLeast?.("8.0") && tg.addToHomeScreen)
+}
+function installUI() {
+  $("install").hidden = standalone() || !(installEvt || isIOS || tgHome() || inAppBrowser || matchMedia("(pointer: coarse)").matches)
+  if (tgHome()) $("install").textContent = "📲 Иконка игры на главный экран"
+}
+addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault()
+  installEvt = e
+  installUI()
+})
+addEventListener("appinstalled", () => {
+  installEvt = null
+  $("install").hidden = true
+})
+function installHelp() {
+  const steps = isIOS
+    ? /CriOS|FxiOS|EdgiOS/.test(UA) || inAppBrowser
+      ? ["Скопируй ссылку и открой её в Safari.", "Нажми «Поделиться» — квадрат со стрелкой вверх.", "Выбери «На экран „Домой“» и нажми «Добавить»."]
+      : ["Нажми «Поделиться» — квадрат со стрелкой вверх внизу экрана.", "Прокрути и выбери «На экран „Домой“».", "Нажми «Добавить» — игра появится на экране, как приложение."]
+    : inAppBrowser
+      ? ["Нажми ⋮ вверху и выбери «Открыть в браузере» (Chrome).", "В Chrome нажми ⋮ → «Установить приложение»."]
+      : ["Открой меню браузера ⋮ (три точки).", "Выбери «Установить приложение» или «Добавить на главный экран».", "Подтверди — игра появится на экране, как приложение."]
+  $("installSteps").innerHTML = steps.map((t) => "<li>" + t + "</li>").join("")
+  $("installHelp").hidden = false
+}
+$("install").onclick = async () => {
+  sound.unlock()
+  if (tgHome()) {
+    window.Telegram.WebApp.addToHomeScreen()
+    return
+  }
+  if (installEvt) {
+    installEvt.prompt()
+    const r = await installEvt.userChoice.catch(() => null)
+    if (r?.outcome === "accepted") $("install").hidden = true
+    installEvt = null
+    return
+  }
+  installHelp()
+}
+$("installClose").onclick = () => ($("installHelp").hidden = true)
+$("installCopy").onclick = async () => {
+  const url = location.origin + location.pathname
+  try {
+    await navigator.clipboard.writeText(url)
+    $("installCopy").textContent = "Скопировано ✓"
+  } catch {
+    prompt("Ссылка на игру", url)
+  }
+}
+installUI()
 tgReady.then((tg) => {
+  if (tg) {
+    installUI()
+    try {
+      tg.checkHomeScreenStatus?.((st) => st === "added" && ($("install").hidden = true))
+    } catch {}
+  }
+
   if (!tg) return
   document.body.classList.add("tg")
   const u = tg.initDataUnsafe?.user
@@ -710,20 +861,23 @@ const panOf = (x, z) => {
 const _m = V(),
   _d = V(),
   _o = V()
-function onShot(shooter, p, target, targetOld) {
-  const mine = shooter === side,
+// выстрел бойца id: трассер, вспышка, звук, попадание по цели target (или null)
+function onShot(id, p, target) {
+  const mine = id === myId,
     w = p.weapon,
     knife = isKnife(w),
-    hitTarget = !!(target && targetOld && target.hp < targetOld.hp)
+    o = others.get(id)
   const sl = (p.lean || 0) * LEAN,
     eye = mine ? V(me.x + Math.cos(p.yaw) * sl, me.y + me.eye, me.z - Math.sin(p.yaw) * sl) : V(p.x + Math.cos(p.yaw) * sl, (p.y || 0) + eyeOf(p), p.z - Math.sin(p.yaw) * sl),
-    dir = dirOf(p.yaw, p.pitch, _d.clone())
+    sd = p.sd || [0, 0],
+    dir = dirOf(p.yaw + sd[0], p.pitch + sd[1], _d.clone())
   let end
-  if (hitTarget) {
-    const t = Math.max(0.3, (target.x - eye.x) * -Math.sin(p.yaw) + (target.z - eye.z) * -Math.cos(p.yaw))
-    end = eye.clone().addScaledVector(dir, t / Math.max(0.2, Math.cos(p.pitch)))
+  if (target) {
+    const t = Math.max(0.3, (target.x - eye.x) * dir.x + (target.z - eye.z) * dir.z) / Math.max(0.2, Math.hypot(dir.x, dir.z))
+    end = eye.clone().addScaledVector(dir, t)
     const head = end.y > (target.y || 0) + (target.crouch ? 0.95 : 1.45)
     fx.hit(end, dir, $("blood").selectedIndex === 0, head)
+    if (knife) sound.knifeHit(mine ? 0.8 : 0.6, mine ? 0 : panOf(p.x, p.z).pan)
   } else if (!knife) {
     const r = raycast(eye, dir)
     end = eye.clone().addScaledVector(dir, r.t)
@@ -731,7 +885,8 @@ function onShot(shooter, p, target, targetOld) {
   }
   if (mine) {
     vm.shoot()
-    camKick = Math.min(1.4, camKick + (w === 1 ? 1.4 : knife ? 0.2 : 0.55))
+    kickView(w)
+    camKick = Math.min(1.4, camKick + (w === 1 ? 1.4 : knife ? 0.2 : zoom ? 0.3 : 0.55))
     sound.shot(w, 0.85, 0, 0)
     if (!knife) {
       vflash.visible = true
@@ -752,20 +907,20 @@ function onShot(shooter, p, target, targetOld) {
   } else {
     const { pan, d } = panOf(p.x, p.z)
     sound.shot(w, 1 / (1 + d * 0.085), pan, d)
-    if (remote) {
-      remote.kick = 1
+    if (o?.ch) {
+      o.ch.kick = 1
       if (!knife) {
-        const m = remote.muzzleWorld(_m)
+        const m = o.ch.muzzleWorld(_m)
         fx.muzzle(m, dir, w === 1)
         flashLight.position.copy(m)
         flashLight.intensity = 10
         if (end) fx.tracer(m, end)
       }
     }
-    ping = { t: performance.now(), x: p.x, z: p.z }
+    if (enemyOf(p)) pings.set(id, { t: performance.now(), x: p.x, z: p.z })
   }
 }
-const ZONE = { head: "ГОЛОВА", chest: "ГРУДЬ", belly: "ЖИВОТ", arm: "РУКА", legs: "НОГИ" }
+const ZONE = { head: "ГОЛОВА", chest: "ГРУДЬ", belly: "ЖИВОТ", arm: "РУКА", legs: "НОГИ", back: "В СПИНУ" }
 function hitmarker(head, dmg, other, zone) {
   haptic(head ? "medium" : "light")
   const h = $("hitmark")
@@ -784,41 +939,99 @@ function floatLabel(pos, text, cls, life) {
   $("labels").append(el)
   labels.push({ el, pos: pos.clone(), life, max: life, vx: (Math.random() - 0.5) * 0.6 })
 }
-const tag = document.createElement("div")
-tag.className = "tag"
-$("labels").append(tag)
+function clearOthers() {
+  for (const o of others.values()) dropOther(o)
+  others.clear()
+  pings.clear()
+}
+function dropOther(o) {
+  if (o.ch) {
+    world.remove(o.ch.root)
+    o.ch.dispose()
+  }
+  o.tag.remove()
+}
+const pings = new Map()
+// снимки движения бойца по часам отправителя: плавно, без ступенек
+function track(o, p) {
+  const now = performance.now(),
+    last = o.snaps[o.snaps.length - 1]
+  if (p.ts && last && p.ts === last.ts) return
+  const est = now - (p.ts || now)
+  // игрок перезашёл (часы сбросились) — пересчитываем поправку
+  if (o.clockOff == null || Math.abs(est - o.clockOff) > 400) {
+    o.clockOff = est
+    o.snaps.length = 0
+  } else o.clockOff = Math.min(est, o.clockOff + 1)
+  if (!last || Math.hypot(last.x - p.x, last.z - p.z) > 3) o.snaps.length = 0
+  o.snaps.push({ ts: p.ts, t: p.ts ? p.ts + o.clockOff : now, x: p.x, z: p.z, y: p.y || 0, yaw: p.yaw, pitch: p.pitch, lean: p.lean || 0 })
+  while (o.snaps.length > 40) o.snaps.shift()
+}
+// лента убийств справа сверху
+function feed(e, s) {
+  const by = s.players[e.by],
+    to = s.players[e.to],
+    el = document.createElement("div"),
+    nm = (p, id) => {
+      const b = document.createElement("b")
+      b.textContent = p ? p.name || TEAM_NAME[p.side] : "?"
+      b.style.color = p ? TEAM_COLOR[p.side] : ""
+      if (id === myId) b.className = "me"
+      return b
+    }
+  const w = document.createElement("span")
+  w.textContent = " " + (GUN_NAME[e.w] || "") + (e.head ? " ✜ " : " ")
+  el.append(nm(by, e.by), w, nm(to, e.to))
+  if (e.by === myId || e.to === myId) el.className = "mine"
+  $("feed").prepend(el)
+  while ($("feed").children.length > 5) $("feed").lastChild.remove()
+  setTimeout(() => el.classList.add("out"), 5000)
+  setTimeout(() => el.remove(), 5600)
+}
 
 function onState(s) {
   const prev = state
   state = s
-  const mine = s.players[side],
-    other = s.players[1 - side]
+  const mine = s.players[myId]
   if (!mine) return
-  const old = prev?.players[side],
-    oldO = prev?.players[1 - side]
-  if (other) {
-    // снимки движения по часам отправителя: плавно, без ступенек
-    const now = performance.now(),
-      last = snaps[snaps.length - 1]
-    if (!other.ts || !last || other.ts !== last.ts) {
-      const est = now - (other.ts || now)
-      // соперник перезашёл (часы сбросились) — пересчитываем поправку
-      if (clockOff == null || Math.abs(est - clockOff) > 400) {
-        clockOff = est
-        snaps.length = 0
-      } else clockOff = Math.min(est, clockOff + 1)
-      if (!last || Math.hypot(last.x - other.x, last.z - other.z) > 3) snaps.length = 0
-      snaps.push({ ts: other.ts, t: other.ts ? other.ts + clockOff : now, x: other.x, z: other.z, y: other.y || 0, yaw: other.yaw, pitch: other.pitch, lean: other.lean || 0 })
-      while (snaps.length > 40) snaps.shift()
-    }
-  } else snaps.length = 0
+  const old = prev?.players[myId]
+  if (mine.side !== side) {
+    // хост перевёл в другую команду (кто-то вышел)
+    side = mine.side
+    equip(gun, true)
+    if (old) toast("Ты теперь в команде " + TEAM_NAME[side])
+  }
   if (s.cfg && JSON.stringify(s.cfg) !== JSON.stringify(cfg)) {
     cfg = s.cfg
     applyArms()
   }
+  // остальные бойцы: появились, ушли, двигаются
+  for (const p of s.players) {
+    if (!p || p.id === myId) continue
+    let o = others.get(p.id)
+    if (!o) {
+      const tg = document.createElement("div")
+      tg.className = "tag"
+      $("labels").append(tg)
+      o = { ch: null, side: p.side, snaps: [], clockOff: null, tag: tg, step: 0 }
+      others.set(p.id, o)
+      if (prev) toast((p.name || TEAM_NAME[p.side]) + " в игре!")
+    }
+    track(o, p)
+  }
+  for (const [id, o] of others)
+    if (!s.players[id]) {
+      dropOther(o)
+      others.delete(id)
+      const was = prev?.players[id]
+      toast((was?.name || "Игрок") + " вышел")
+    }
+  const live = viableNow(s)
+  $("wait").hidden = live || !inGame ? true : $("wait").dataset.closed === "1"
   // новый раунд или возрождение — встаём на точку появления
   if (s.round !== round || !old || (mine.life || 0) !== (old.life || 0)) {
-    const first = round === -1
+    const first = round === -1,
+      newRound = s.round !== round
     round = s.round
     me.x = mine.x
     me.z = mine.z
@@ -830,27 +1043,40 @@ function onState(s) {
     nadeSel = -1
     equip(ARMS[cfg.arms][0], true)
     vm.t.draw = 0
-    if (remote && (s.round !== round || !old)) remote.first = true
+    specId = -1
+    if (newRound || !old) for (const o of others.values()) if (o.ch) o.ch.first = true
     if (old && (mine.life || 0) !== (old.life || 0)) {
       banner("В БОЙ!", "", "win", 900)
       heal = 1
     }
-    if (!first && other) heal = 1
+    if (!first && live) heal = 1
+    if (newRound && !first) $("board").hidden = true
   } else if (Math.hypot(mine.x - me.x, mine.z - me.z) > 1.6) {
     me.x = mine.x
     me.z = mine.z
   }
-  if (old && mine.seq > old.seq) onShot(side, mine, other, oldO)
-  if (other && oldO && other.seq > oldO.seq) onShot(1 - side, other, mine, old)
-  if (old && mine.hits > old.hits && other && oldO) hitmarker(mine.heads > old.heads, oldO.hp - other.hp, other, mine.zone)
-  // гранаты: события (броски, отскоки, взрывы) и ослепление
+  // выстрелы и попадания всех бойцов
+  let attacker = null
+  for (const p of s.players) {
+    if (!p) continue
+    const was = prev?.players[p.id]
+    if (!was || p.seq <= was.seq) continue
+    const target = p.hits > was.hits ? s.players[p.hitTo] : null
+    onShot(p.id, p, target)
+    if (target && p.hitTo === myId) attacker = p
+  }
+  if (old && mine.hits > old.hits) {
+    const t = s.players[mine.hitTo]
+    hitmarker(mine.heads > old.heads, mine.hitDmg, t, mine.zone)
+  }
+  // события: гранаты, убийства
   if (lastEv < 0) lastEv = s.ev?.length ? s.ev[s.ev.length - 1].seq : 0
   for (const e of s.ev || []) {
     if (e.seq <= lastEv) continue
     lastEv = e.seq
     const pp = e.x !== undefined ? panOf(e.x, e.z) : { pan: 0, d: 0 }
     if (e.k === "throw") {
-      if (e.side !== side) sound.throwNade()
+      if (e.by !== myId) sound.throwNade()
     } else if (e.k === "bounce") sound.bounce(Math.max(0.05, 0.7 - pp.d / 30), pp.pan)
     else if (e.k === "smoke") sound.smokePop(Math.max(0.1, 1 - pp.d / 40), pp.pan)
     else if (e.k === "flash") {
@@ -858,6 +1084,19 @@ function onState(s) {
       flashLight.intensity = 260
       for (let i = 0; i < 24; i++)
         fx.glowP.spawn(e.x, e.y, e.z, (Math.random() - 0.5) * 8, Math.random() * 5, (Math.random() - 0.5) * 8, { life: 0.35, size: 0.12, color: [6, 6, 5, 1], gravity: 6 })
+      if (!(mine.blind && (!old?.blind || mine.blind[0] !== old.blind[0]))) sound.flashbang(Math.max(0.15, 1 - pp.d / 35), pp.pan, 0)
+    } else if (e.k === "kill") {
+      feed(e, s)
+      if (e.by === myId) {
+        banner(e.head ? "ХЕДШОТ!" : "+1", cfg.mode === "rounds" ? "" : mine.score + " / " + cfg.win, "win", 900)
+        sound.hitmark(true)
+        haptic("medium")
+      }
+      if (e.to === myId) {
+        const k = s.players[e.by]
+        banner("ТЫ ПОВЕРЖЕН", (k ? (k.name || TEAM_NAME[k.side]) + " · " : "") + (GUN_NAME[e.w] || "") + (cfg.mode === "rounds" ? "" : " · возрождение…"), "lose", cfg.mode === "rounds" ? 2200 : 1500)
+        deadT = 0
+      }
     }
   }
   if (mine.blind && (!old?.blind || mine.blind[0] !== old.blind[0])) {
@@ -866,10 +1105,6 @@ function onState(s) {
     blindT = blindDur
     const e = (s.ev || []).filter((x) => x.k === "flash").pop()
     sound.flashbang(1, e ? panOf(e.x, e.z).pan : 0, blindAmt)
-  } else if ((s.ev || []).some((e) => e.k === "flash" && e.seq > (prev?.ev?.slice(-1)[0]?.seq ?? Infinity))) {
-    const e = (s.ev || []).filter((x) => x.k === "flash").pop(),
-      pp = panOf(e.x, e.z)
-    sound.flashbang(Math.max(0.15, 1 - pp.d / 35), pp.pan, 0)
   }
   syncNades(s)
   if (old && mine.hp < old.hp) {
@@ -877,8 +1112,8 @@ function onState(s) {
     haptic("heavy")
     shake = 0.5
     sound.hurt()
-    if (other) {
-      const a = Math.atan2(other.x - me.x, other.z - me.z),
+    if (attacker) {
+      const a = Math.atan2(attacker.x - me.x, attacker.z - me.z),
         rel = a - (look.yaw + Math.PI)
       const el = $("dmgdir")
       el.style.transform = "rotate(" + -rel + "rad)"
@@ -888,56 +1123,67 @@ function onState(s) {
       el.style.transition = "opacity 1.2s"
       el.style.opacity = 0
     }
-    if (mine.hp <= 0) banner("ТЫ ПОВЕРЖЕН", cfg.mode === "dm" ? "возрождение…" : "", "lose", cfg.mode === "dm" ? 1500 : 0)
   }
   if (mine.reloading && !old?.reloading) {
     reloadStart = performance.now()
     sound.reload(mine.weapon, STATS[mine.weapon][3])
   }
   if (old && mine.ammo === 0 && !mine.reloading && fire && STATS[gun][2] && performance.now() % 400 < 30) sound.dry()
-  // соперник вошёл / вышел
-  if (other && !oldO) {
-    $("wait").hidden = true
-    toast((other.name || "Соперник") + " в игре!")
-  }
-  if (!other && oldO) {
-    $("wait").hidden = !net?.isHost
-    banner("СОПЕРНИК ВЫШЕЛ", "ждём возвращения", "", 2500)
-  }
-  // бой насмерть: сообщение об убийстве
-  for (const e of s.ev || [])
-    if (e.k === "kill" && e.seq > (killSeen ?? Infinity)) {
-      if (e.by === side) {
-        banner("+1", mine.score + " / " + cfg.win, "win", 900)
-        sound.hitmark(true)
-      }
+  if (mine.spec && !old?.spec) banner("ЖДЁШЬ РАУНДА", "бой уже идёт — войдёшь в следующем", "", 2600)
+  // итог раунда и матча
+  if (live && s.winner !== -1 && (!prev || prev.winner === -1)) {
+    const ffa = cfg.mode === "dm",
+      w = s.winner,
+      won = ffa ? w === myId : w === side,
+      draw = w === -2,
+      my = s.teams[side],
+      their = s.teams[1 - side],
+      over = ffa || cfg.mode === "tdm" || (w >= 0 && s.teams[w] >= cfg.win)
+    if (over) {
+      const champ = ffa ? s.players[w] : null
+      banner(
+        won ? "ПОБЕДА!" : "ПОРАЖЕНИЕ",
+        ffa ? (won ? "Ты лучший: " + mine.score + " убийств" : "Победил " + (champ?.name || "соперник")) : (won ? "Ваша команда выиграла " : "Матч проигран ") + my + " : " + their,
+        won ? "win" : "lose",
+        4800,
+      )
+      sound.sting(won)
+      haptic(won ? "win" : "lose")
+      if (won) confetti()
+      showBoard(s)
+    } else {
+      banner(draw ? "НИЧЬЯ" : won ? "РАУНД ВАШ" : "РАУНД ПРОИГРАН", my + " : " + their, draw ? "" : won ? "win" : "lose", 2300)
+      sound.sting(won)
     }
-  killSeen = (s.ev || []).reduce((m, e) => Math.max(m, e.seq), killSeen ?? 0)
-  // раунды
-  if (other) {
-    if (s.winner >= 0 && (!prev || prev.winner < 0)) {
-      const won = s.winner === side,
-        match = s.players[s.winner].score >= cfg.win
-      if (match) {
-        banner(won ? "ПОБЕДА!" : "ПОРАЖЕНИЕ", (won ? "Ты выиграл матч " : "Матч проигран ") + mine.score + " : " + other.score, won ? "win" : "lose", 4800)
-        sound.sting(won)
-        haptic(won ? "win" : "lose")
-        if (won) confetti()
-      } else {
-        banner(won ? "РАУНД ТВОЙ" : "РАУНД ПРОИГРАН", mine.score + " : " + other.score, won ? "win" : "lose", 2300)
-        sound.sting(won)
-      }
-    } else if (s.winner < 0 && s.wait !== prev?.wait) {
-      if (s.wait > 0) {
-        banner(String(s.wait), cfg.mode === "dm" ? "БОЙ НАСМЕРТЬ · ДО " + cfg.win : "РАУНД " + roundNo(s), "", 0)
-        sound.beep(false)
-      } else if (prev && prev.wait > 0) {
-        banner("БОЙ!", cfg.mode === "dm" ? "" : "РАУНД " + roundNo(s), "win", 800)
-        sound.beep(true)
-      }
+  } else if (live && s.winner === -1 && s.wait !== prev?.wait) {
+    const sub = cfg.mode === "dm" ? "КАЖДЫЙ ЗА СЕБЯ · ДО " + cfg.win : cfg.mode === "tdm" ? "КОМАНДНЫЙ БОЙ · ДО " + cfg.win : "РАУНД " + roundNo(s)
+    if (s.wait > 0) {
+      banner(String(s.wait), sub, "", 0)
+      sound.beep(false)
+    } else if (prev && prev.wait > 0) {
+      banner("БОЙ!", cfg.mode === "rounds" ? "РАУНД " + roundNo(s) : "", "win", 800)
+      sound.beep(true)
     }
   }
-  hud(s, mine, other)
+  if (!$("board").hidden) fillBoard(s)
+  hud(s, mine, live)
+}
+// таблица игроков: убийства и смерти
+function fillBoard(s) {
+  const rows = s.players.filter(Boolean).sort((a, b) => (cfg.mode === "dm" ? 0 : a.side - b.side) || b.score - a.score || a.deaths - b.deaths)
+  const html = rows
+    .map(
+      (p) =>
+        '<tr class="' + (p.id === myId ? "me" : "") + (p.hp <= 0 ? " dead" : "") + '"><td style="color:' + TEAM_COLOR[p.side] + '">' + (cfg.mode === "dm" ? "" : TEAM_NAME[p.side][0] + " · ") + "</td><td>" + escapeHtml(p.name || TEAM_NAME[p.side]) + "</td><td>" + p.score + "</td><td>" + p.deaths + "</td></tr>",
+    )
+    .join("")
+  const t = $("board").querySelector("tbody")
+  if (t.innerHTML !== html) t.innerHTML = html
+}
+const escapeHtml = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c])
+function showBoard(s) {
+  fillBoard(s)
+  $("board").hidden = false
 }
 // гранаты в полёте и облака дыма из состояния хоста
 function syncNades(s) {
@@ -986,7 +1232,7 @@ function throwNade(type) {
     setTimeout(() => throwNade(), 250)
     return
   }
-  const mine = state?.players[side]
+  const mine = state?.players[myId]
   if (nadeSel < 0 || throwT >= 0 || !mine || !(mine.nades?.[nadeSel] > 0) || mine.hp <= 0) return
   throwT = 0
   const t = nadeSel
@@ -1003,7 +1249,7 @@ function throwNade(type) {
     vm.t.draw = 0
   }, 650)
 }
-const roundNo = (s) => (s.players[0]?.score || 0) + (s.players[1]?.score || 0) + 1
+const roundNo = (s) => (s.teams?.[0] || 0) + (s.teams?.[1] || 0) + 1
 function confetti() {
   const c = cam.position.clone().addScaledVector(dirOf(look.yaw, 0.25), 6)
   for (let i = 0; i < 120; i++) {
@@ -1020,7 +1266,7 @@ function pips(id, n) {
   const el = $(id),
     W = cfg.win
   // много очков (бой насмерть) — показываем числом
-  if (cfg.mode === "dm" || W > 10) {
+  if (cfg.mode !== "rounds" || W > 10) {
     if (el.dataset.num !== "1") {
       el.innerHTML = ""
       el.dataset.num = "1"
@@ -1035,7 +1281,7 @@ function pips(id, n) {
   }
   ;[...el.children].forEach((p, i) => p.classList.toggle("on", id === "p0" ? i < n : W - 1 - i < n))
 }
-function hud(s, mine, other) {
+function hud(s, mine, live) {
   ;[...$("inventory").children].slice(5).forEach((el, k) => {
     const n = mine.nades?.[k] ?? 0
     let i = el.querySelector("i")
@@ -1046,20 +1292,40 @@ function hud(s, mine, other) {
     i.textContent = n
     el.classList.toggle("empty", !n)
   })
-  const p0 = s.players[0],
-    p1 = s.players[1]
-  pips("p0", p0?.score || 0)
-  pips("p1", p1?.score || 0)
-  $("n0").textContent = p0 ? p0.name || "Прилив" : "—"
-  $("n1").textContent = p1 ? p1.name || "Искра" : "—"
-  $("round").textContent = !other ? "РАЗМИНКА" : cfg.mode === "dm" ? "НАСМЕРТЬ" : "РАУНД " + roundNo(s)
-  $("hpNum").textContent = mine.hp
+  const ffa = cfg.mode === "dm",
+    ps = s.players.filter(Boolean)
+  // живые бойцы команды: ●●○
+  const dots = (t) =>
+    ps
+      .filter((p) => p.side === t)
+      .map((p) => (p.hp > 0 && !p.spec ? "●" : "○"))
+      .join("")
+  if (ffa) {
+    const best = ps.filter((p) => p.id !== myId).sort((x, y) => y.score - x.score)[0]
+    pips("p0", mine.score)
+    pips("p1", best?.score || 0)
+    setText("n0", "ТЫ")
+    setText("n1", best ? best.name || "Соперник" : "—")
+  } else {
+    pips("p0", s.teams?.[0] || 0)
+    pips("p1", s.teams?.[1] || 0)
+    setText("n0", TEAM_NAME[0] + " " + dots(0))
+    setText("n1", dots(1) + " " + TEAM_NAME[1])
+  }
+  setText("round", !live ? "РАЗМИНКА · " + ps.length + "/6" : ffa ? "КАЖДЫЙ ЗА СЕБЯ" : cfg.mode === "tdm" ? "КОМАНДНЫЙ БОЙ" : "РАУНД " + roundNo(s))
+  setText("hpNum", mine.hp)
   $("hpBar").style.width = mine.hp + "%"
   $("hp").classList.toggle("low", mine.hp <= 30)
   if (nadeSel >= 0) return
   const cap = STATS[mine.weapon][2]
-  $("ammoNum").textContent = mine.reloading ? "…" : cap ? mine.ammo : "∞"
-  $("ammoMax").textContent = cap ? "/ " + cap : ""
+  setText("ammoNum", mine.reloading ? "…" : cap ? mine.ammo : "∞")
+  setText("ammoMax", cap ? "/ " + cap : "")
+}
+// меняем текст только если он другой — без лишней перерисовки страницы
+function setText(id, v) {
+  const el = $(id)
+  v = String(v)
+  if (el.textContent !== v) el.textContent = v
 }
 
 // ---------- управление
@@ -1132,7 +1398,7 @@ $("crouch").addEventListener("pointerdown", (e) => {
   $("crouch").classList.toggle("on", crouchOn)
 })
 // плавное движение соперника: интерполяция между снимками
-function interp(at) {
+function interp(snaps, at) {
   if (snaps.length < 2) return snaps[snaps.length - 1]
   let i = snaps.length - 1
   while (i > 0 && snaps[i - 1].t > at) i--
@@ -1167,6 +1433,8 @@ touch(
   "look",
   (e) => {
     begin(e)
+    // погиб — нажатие переключает, за кем смотреть
+    if (state?.players[myId]?.hp <= 0) specNext = true
     if (e.pointerType === "mouse" && !document.pointerLockElement) {
       $("look").requestPointerLock?.()?.catch?.(() => {})
     }
@@ -1217,6 +1485,11 @@ window.addEventListener("keydown", (e) => {
   if (!inGame || dialog.open || e.target.tagName === "INPUT") return
   keys[e.code] = 1
   if (e.code === "KeyR") reloadSeq++
+  if (e.code === "KeyT") vm.inspect()
+  if (e.code === "Tab") {
+    e.preventDefault()
+    if (state) showBoard(state)
+  }
   if (e.code === "KeyG") throwNade(1)
   if (e.code === "KeyV") throwNade(0)
   if (e.code === "Space") {
@@ -1226,9 +1499,29 @@ window.addEventListener("keydown", (e) => {
   if (+e.key > 0 && +e.key <= 7) equip(+e.key - 1)
   if (e.code === "KeyF" && nadeSel >= 0) throwNade()
 })
-window.addEventListener("keyup", (e) => (keys[e.code] = 0))
+window.addEventListener("keyup", (e) => {
+  keys[e.code] = 0
+  if (e.code === "Tab") $("board").hidden = true
+})
+// счёт сверху — показать/скрыть таблицу игроков
+$("scorebar").addEventListener("click", () => {
+  if (!state) return
+  if ($("board").hidden) showBoard(state)
+  else $("board").hidden = true
+})
+$("board").addEventListener("click", () => ($("board").hidden = true))
+// позвать ещё друзей посреди игры
+$("roomChip").onclick = () => {
+  $("wait").dataset.closed = "0"
+  $("wait").hidden = false
+}
+$("waitClose").onclick = () => {
+  $("wait").dataset.closed = "1"
+  $("wait").hidden = true
+}
 function resetInput() {
   keys = {}
+  recoil.p = recoil.y = recoil.n = recoil.bloom = recoil.rezoom = 0
   crouchOn = false
   $("crouch")?.classList.remove("on")
   pulse = 0
@@ -1268,8 +1561,9 @@ ticker(() => {
   net.send({
     x: +me.x.toFixed(3),
     z: +me.z.toFixed(3),
-    yaw: +look.yaw.toFixed(4),
-    pitch: +look.pitch.toFixed(4),
+    yaw: +(look.yaw + recoil.y).toFixed(4),
+    pitch: +Math.max(-1.35, Math.min(1.35, look.pitch + recoil.p)).toFixed(4),
+    ads: zoom && !isKnife(gun),
     weapon: gun,
     y: +me.y.toFixed(3),
     crouch: me.crouch,
@@ -1295,15 +1589,29 @@ function drawRadar(mine) {
   if (side) radar.rotate(Math.PI)
   radar.fillStyle = "rgba(255,236,200,.55)"
   for (const [x, z, w, d, , y0 = 0] of solids) if (y0 < 1) radar.fillRect((x - w / 2) * k, (z - d / 2) * k, w * k, d * k)
-  if (performance.now() - ping.t < 1300) {
-    radar.fillStyle = "rgba(255,70,50," + (1 - (performance.now() - ping.t) / 1300) + ")"
+  // свои видны всегда, враги — когда стреляют
+  for (const [id, o] of others) {
+    const p = state.players[id]
+    if (!p || p.hp <= 0 || p.spec || enemyOf(p) || !o.ip) continue
+    radar.fillStyle = TEAM_COLOR[p.side]
     radar.beginPath()
-    radar.arc(ping.x * k, ping.z * k, 5, 0, 7)
+    radar.arc(o.ip.x * k, o.ip.z * k, 4, 0, 7)
+    radar.fill()
+  }
+  for (const [id, pg] of pings) {
+    const age = performance.now() - pg.t
+    if (age > 1300) {
+      pings.delete(id)
+      continue
+    }
+    radar.fillStyle = "rgba(255,70,50," + (1 - age / 1300) + ")"
+    radar.beginPath()
+    radar.arc(pg.x * k, pg.z * k, 5, 0, 7)
     radar.fill()
   }
   radar.translate(me.x * k, me.z * k)
   radar.rotate(-look.yaw)
-  radar.fillStyle = side ? "#ff8a40" : "#47dcff"
+  radar.fillStyle = "#fff"
   radar.beginPath()
   radar.moveTo(0, -9)
   radar.lineTo(6, 7)
@@ -1351,10 +1659,10 @@ function frame(t) {
       hero.rotation.set(0.1, 0.25 * Math.sin(0.6 * time), 0.12)
     }
   } else {
-    const mine = state.players[side],
-      other = state.players[1 - side],
+    const mine = state.players[myId],
       alive = mine.hp > 0,
-      live = alive && state.winner < 0 && (!other || state.wait === 0)
+      live = alive && state.winner === -1 && (!viableNow(state) || state.wait === 0)
+    deadT = alive ? 0 : deadT + dt
     // движение (считаем у себя — без задержек)
     let ix = mx + (keys.KeyD || 0) - (keys.KeyA || 0),
       iz = mz + (keys.KeyS || 0) - (keys.KeyW || 0)
@@ -1414,9 +1722,18 @@ function frame(t) {
     }
     me.lean += (lt - me.lean) * Math.min(1, dt * 9)
     land = Math.max(0, land - dt * 5)
-    if (moving && !me.air && t - lastStep > (zoom || me.crouch ? 520 : 340)) {
-      sound.step(0.3 + Math.random() * 0.1, (Math.random() - 0.5) * 0.2)
-      lastStep = t
+    // шаги по пройденному пути: длина шага растёт со скоростью, присед — бесшумно
+    {
+      const v = Math.hypot(me.vx, me.vz)
+      if (!me.air && v > 0.6) {
+        me.stride = (me.stride || 0) + v * dt
+        const len = 0.75 + v * 0.17
+        if (me.stride > len) {
+          me.stride = 0
+          me.foot = -(me.foot || 1)
+          if (!me.crouch) sound.step((v > 3.5 ? 0.3 : 0.18) * (0.9 + Math.random() * 0.2), me.foot * 0.12, 0.95 + Math.random() * 0.1)
+        }
+      } else me.stride = 0.5
     }
     // камера
     camKick = Math.max(0, camKick - dt * 6)
@@ -1428,75 +1745,127 @@ function frame(t) {
     const lx = Math.cos(look.yaw) * me.lean * LEAN,
       lz = -Math.sin(look.yaw) * me.lean * LEAN
     cam.position.set(me.x + lx + (Math.random() - 0.5) * shake * 0.05, me.y + me.eye + (me.air ? 0 : bob) - deathDrop - land * 0.08 - Math.abs(me.lean) * 0.07, me.z + lz)
+    // отдача возвращается, когда перестаёшь стрелять
+    if (performance.now() - recoil.last > 120) {
+      const k = Math.min(1, dt * 5.5)
+      recoil.p -= recoil.p * k
+      recoil.y -= recoil.y * k
+    }
+    if (recoil.rezoom && performance.now() > recoil.rezoom) {
+      recoil.rezoom = 0
+      if (gun === 1 && alive && nadeSel < 0) zoom = true
+    }
     cam.rotation.set(
-      look.pitch + camKick * 0.02 + (alive ? 0 : 0.25),
-      look.yaw + (Math.random() - 0.5) * shake * 0.03,
+      look.pitch + recoil.p + camKick * 0.012 + (alive ? 0 : 0.25),
+      look.yaw + recoil.y + (Math.random() - 0.5) * shake * 0.03,
       (moving ? Math.sin(t * 0.00525) * 0.006 : alive ? 0 : 0.35) - me.lean * 0.16,
     )
-    if (zoom && !isKnife(gun)) {
-      fov = gun === 1 ? 20 : 52
+    if (zoom && !isKnife(gun) && alive) {
+      fov = gun === 1 ? 20 : gun === 0 ? 46 : 58
       scope = gun === 1 ? 1 : 0
     }
-    // соперник
-    if (other) {
-      if (!remote || remoteSide !== 1 - side) {
-        if (remote) {
-          world.remove(remote.root)
-          remote.dispose()
+    // погиб в раунде — смотрим за живым товарищем (нажатие — следующий)
+    let watch = null
+    if (!alive && cfg.mode === "rounds" && deadT > 1.8) {
+      const living = state.players.filter((p) => p && p.id !== myId && p.hp > 0 && !p.spec && others.get(p.id)?.snaps.length),
+        mates = living.filter((p) => p.side === side),
+        pool = mates.length ? mates : living
+      if (pool.length) {
+        let i = pool.findIndex((p) => p.id === specId)
+        if (i < 0 || specNext) i = (i + 1) % pool.length
+        specNext = false
+        specId = pool[i].id
+        watch = others.get(specId)
+        const ip = interp(watch.snaps, performance.now() - 110),
+          fx_ = -Math.sin(ip.yaw),
+          fz_ = -Math.cos(ip.yaw),
+          ey = (ip.y || 0) + 1.8
+        let back = 2.6
+        while (back > 0.6 && !clear3(ip.x, ey, ip.z, -fx_, -fz_, 0, back + 0.3)) back -= 0.25
+        cam.position.set(ip.x - fx_ * back + Math.cos(ip.yaw) * 0.4, ey + 0.25, ip.z - fz_ * back - Math.sin(ip.yaw) * 0.4)
+        cam.rotation.set(ip.pitch * 0.8 - 0.1, ip.yaw, 0)
+        const p = state.players[specId]
+        setText("specInfo", "НАБЛЮДЕНИЕ · " + (p.name || TEAM_NAME[p.side]) + " · " + p.hp + " HP · нажми — следующий")
+      }
+    }
+    $("specInfo").hidden = !watch
+    // остальные бойцы
+    for (const [id, o] of others) {
+      const p = state.players[id]
+      if (!p) continue
+      if (!o.ch || o.side !== p.side) {
+        if (o.ch) {
+          world.remove(o.ch.root)
+          o.ch.dispose()
         }
-        remote = new Character(1 - side)
-        remoteSide = 1 - side
-        remote.root.traverse((o) => (o.castShadow = quality() === 2 && o.isMesh))
-        world.add(remote.root)
+        o.ch = new Character(p.side)
+        o.side = p.side
+        o.ch.root.traverse((m) => (m.castShadow = quality() === 2 && m.isMesh))
+        world.add(o.ch.root)
       }
-      remote.root.visible = true
-      const ip = interp(performance.now() - 110) || other
-      remote.update(other, dt, time, tmp.set(ip.x, ip.y || 0, ip.z), ip.yaw, ip.pitch, ip.lean || 0)
-      // шаги соперника
-      const rs = remote.vel.length()
-      if (rs > 1 && t - lastRemoteStep > 340) {
-        const { pan, d } = panOf(other.x, other.z)
-        if (d < 18) sound.step(0.5 * (1 - d / 18), pan)
-        lastRemoteStep = t
+      o.ch.root.visible = !p.spec
+      if (p.spec) {
+        o.tag.style.display = "none"
+        continue
       }
-      // имя над головой — только если видно
-      const dx = other.x - me.x,
-        dz = other.z - me.z,
+      const ip = interp(o.snaps, performance.now() - 110) || p
+      o.ip = ip
+      o.ch.update(p, dt, time, tmp.set(ip.x, ip.y || 0, ip.z), ip.yaw, ip.pitch, ip.lean || 0)
+      // шаги чужих: по пройденному пути; шагом и в приседе — не слышно (как в CS)
+      {
+        const v = o.ch.vel.length()
+        if (v > 2.6 && !p.crouch && (ip.y || 0) < 0.05) {
+          o.stride = (o.stride || 0) + v * dt
+          if (o.stride > 0.75 + v * 0.17) {
+            o.stride = 0
+            const { pan, d } = panOf(ip.x, ip.z)
+            if (d < 22) sound.step(0.42 * Math.pow(1 - d / 22, 1.6), pan, 0.95 + Math.random() * 0.1)
+          }
+        } else o.stride = 0
+      }
+      // имя над головой: своих видно всегда, врагов — только в прямой видимости
+      const enemy = enemyOf(p),
+        cx = cam.position.x,
+        cz = cam.position.z,
+        cy = cam.position.y,
+        dx = ip.x - cx,
+        dz = ip.z - cz,
         dist = Math.hypot(dx, dz)
-      proj.set(other.x, 2.12, other.z).project(cam)
-      const inSmoke = [...smokeClouds.values()].some((c) => {
-        const t = Math.max(0, Math.min(1, ((c.x - me.x) * dx + (c.z - me.z) * dz) / (dist * dist || 1))),
-          px = me.x + dx * t - c.x,
-          pz = me.z + dz * t - c.z
-        return c.fade > 0.3 && Math.hypot(px, pz) < (c.radius || 0) * 0.85
-      })
-      const visible = !inSmoke && other.hp > 0 && proj.z < 1 && Math.abs(proj.x) < 1.1 && Math.abs(proj.y) < 1.1 && dist > 1 && clear3(me.x, me.y + me.eye, me.z, dx / dist, dz / dist, ((other.y || 0) + 1.7 - me.y - me.eye) / dist, dist)
-      tag.style.display = visible ? "" : "none"
-      if (visible) {
-        tag.textContent = other.name || (1 - side ? "Искра" : "Прилив")
-        tag.style.left = ((proj.x + 1) / 2) * W() + "px"
-        tag.style.top = ((1 - proj.y) / 2) * H() + "px"
-        tag.style.color = 1 - side ? "#ffb48a" : "#8fe6ff"
+      proj.set(ip.x, (ip.y || 0) + 2.12, ip.z).project(cam)
+      // ники только у своих: противника ничто не подсвечивает
+      const show = !enemy && p.hp > 0 && proj.z < 1 && Math.abs(proj.x) < 1.1 && Math.abs(proj.y) < 1.1 && dist > 1 && o !== watch
+      o.tag.style.display = show ? "" : "none"
+      if (show) {
+        const txt = (enemy ? "" : "▼ ") + (p.name || TEAM_NAME[p.side])
+        if (o.tag.textContent !== txt) o.tag.textContent = txt
+        o.tag.style.left = ((proj.x + 1) / 2) * W() + "px"
+        o.tag.style.top = ((1 - proj.y) / 2) * H() + "px"
+        o.tag.style.color = TEAM_COLOR[p.side]
+        o.tag.classList.toggle("mate", !enemy)
       }
-    } else {
-      if (remote) remote.root.visible = false
-      tag.style.display = "none"
     }
     // руки
     const rl = mine.reloading ? Math.min(1, (performance.now() - reloadStart) / 1000 / STATS[mine.weapon][3]) : -1
-    vm.group.visible = scope === 0
+    vm.group.visible = scope === 0 && !watch
     if (throwT >= 0) throwT += dt
     vm.update({ dt, time, moving, reload: nadeSel >= 0 ? -1 : rl, zoom: zoom && !isKnife(gun) && nadeSel < 0, dyaw: look.dyaw, dpitch: look.dpitch, dead: !alive, throwT })
     look.dyaw *= 0.5
     look.dpitch *= 0.5
     // прицел
-    const spread = 6 + (moving ? 6 : 0) + camKick * 10 + (zoom ? -3 : 0)
-    const gap = Math.round(spread)
+    const cone = spreadOf(gun, {
+        spd: Math.hypot(me.vx, me.vz),
+        air: me.air,
+        crouch: me.crouch,
+        ads: zoom,
+        bloom: coolBloom(recoil.bloom, (performance.now() - recoil.last) / 1000),
+      }),
+      gap = Math.round(Math.min(90, CROSS.gap + (CROSS.dyn ? (Math.tan(cone) / Math.tan((cam.fov * Math.PI) / 360)) * (H() / 2) : 0)))
     if (gap !== lastGap) {
       lastGap = gap
       document.body.style.setProperty("--gap", gap + "px")
     }
-    $("aim").classList.toggle("hidden", scope > 0 || !alive)
+    // в прицеле (красная точка, мушка) перекрестие не нужно
+    $("aim").classList.toggle("hidden", scope > 0 || !alive || !!watch || (vm.t.ads > 0.6 && !isKnife(gun)))
     drawRadar(mine)
   }
   // гранаты и дым
@@ -1548,7 +1917,8 @@ function frame(t) {
   fx.update(dt, cam)
   // отрисовка
   const u = post.final.uniforms
-  u.hurt.value = Math.min(0.85, hurt * 0.8 + (state && state.players[side]?.hp <= 30 && state.players[side]?.hp > 0 ? 0.18 + 0.12 * Math.sin(time * 6) : 0))
+  const myHp = state?.players[myId]?.hp ?? 100
+  u.hurt.value = Math.min(0.85, hurt * 0.8 + (inGame && myHp <= 30 && myHp > 0 ? 0.18 + 0.12 * Math.sin(time * 6) : 0))
   u.heal.value = heal
   u.scope.value = scope
   u.exposure.value = 0.95
@@ -1570,21 +1940,41 @@ function frame(t) {
 await step("Почти готово…", 95)
 renderer.compile(world, cam)
 // заранее собираем шейдеры оружия и скинов, чтобы не было фризов при первом выстреле
+// и все текстуры сразу грузим в видеокарту — иначе дом «фризит», когда впервые попадает в кадр
+{
+  const texs = new Set()
+  for (const sc of [world, overlay])
+    sc.traverse((o) => {
+      for (const m of o.material ? [].concat(o.material) : []) for (const k in m) if (m[k]?.isTexture) texs.add(m[k])
+    })
+  for (const tx of texs)
+    try {
+      renderer.initTexture(tx)
+    } catch {}
+}
 setTimeout(async () => {
   const tmp = new T.Group()
   for (let i = 0; i < 5; i++) tmp.add(item(i, skin))
+  tmp.add(grenadeMesh(0), grenadeMesh(1))
+  // бойцы обеих команд и облако дыма — их шейдеры тоже собираем заранее
+  const chars = [new Character(0), new Character(1)]
+  for (const c of chars) tmp.add(c.root)
   tmp.position.set(0, -50, 0)
   world.add(tmp)
+  const smoke = new SmokeCloud(world, 0, 0, -400)
   try {
     await (renderer.compileAsync ? renderer.compileAsync(world, cam) : renderer.compile(world, cam))
+    await (renderer.compileAsync ? renderer.compileAsync(overlay, handCam) : renderer.compile(overlay, handCam))
   } catch {}
   world.remove(tmp)
+  smoke.dispose()
+  for (const c of chars) c.dispose()
 }, 1500)
 requestAnimationFrame(frame)
 $("home").hidden = false
 $("loader").classList.add("out")
 setTimeout(() => $("loader").remove(), 700)
-window.__sirocco = { get net() { return net }, sound, throwNade, dbg: () => ({ snaps, clockOff, now: performance.now() }), world, cam, state: () => state, me, look, vm, renderer, equip, onShot, ticker, get remote() { return remote }, set fire(v) { fire = v }, reload: () => reloadSeq++, zoom: (v) => (zoom = v) }
+window.__sirocco = { get net() { return net }, sound, throwNade, dbg: () => ({ others, myId, now: performance.now() }), world, cam, state: () => state, me, look, vm, renderer, equip, onShot, ticker, others, get myId() { return myId }, set fire(v) { fire = v }, reload: () => reloadSeq++, zoom: (v) => (zoom = v) }
 
 if ("serviceWorker" in navigator && !["localhost", "127.0.0.1"].includes(location.hostname))
   navigator.serviceWorker.register("sw.js").catch(() => {})

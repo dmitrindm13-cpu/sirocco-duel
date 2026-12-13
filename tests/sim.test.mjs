@@ -255,3 +255,223 @@ test("дома: можно войти в дверь, окно прострели
   assert.equal(m.clear3(x - w / 2 - 2, 0.5, z, 1, 0, 0, 4), false)
   m.setWalls(map)
 })
+
+// ---------- до 6 игроков
+async function squad(mode = "rounds", n = 6, win = 5) {
+  const m = await import("../public/sim.js")
+  const room = new m.Room(() => 0.3, { mode, win })
+  const ps = []
+  for (let i = 0; i < n; i++) ps.push(room.join(room.pickSide(i % 2), 0, "P" + i, 0, room.free()))
+  return { room, ps, m }
+}
+// ставит стрелка a в 3 м перед целью b и стреляет
+function aimAt(a, b, room, now, head = false) {
+  b.x = a.x = 0
+  b.z = 6
+  a.z = 9
+  a.yaw = 0
+  a.pitch = head ? Math.atan(0.2 / 3) : 0
+  a.weapon = 1 // AWP
+  a.delay = 0
+  a.fire = true
+  room.tick(now)
+  a.fire = false
+}
+
+test("6 игроков: команды 3 на 3, седьмому места нет", async () => {
+  const { room, ps } = await squad()
+  assert.deepEqual(ps.map((p) => p.side), [0, 1, 0, 1, 0, 1])
+  assert.deepEqual(ps.map((p) => p.id), [0, 1, 2, 3, 4, 5])
+  assert.equal(room.free(), -1)
+  // все стоят на разных точках своей базы
+  const spots = new Set(ps.map((p) => p.x + ":" + p.z))
+  assert.equal(spots.size, 6)
+  for (const p of ps) assert.equal(p.z, p.side ? -19 : 19)
+})
+
+test("пуля попадает в ближайшего врага, своих не ранит", async () => {
+  const { room, ps } = await squad()
+  room.tick(5)
+  const [a, b, c, d] = ps // a, c — команда 0; b, d — команда 1
+  for (const p of ps) p.x = 40 // убираем остальных с линии
+  a.x = b.x = c.x = d.x = 0
+  a.z = 9
+  c.z = 8 // свой — прямо перед стрелком
+  b.z = 6 // ближний враг
+  d.z = 4 // дальний враг
+  a.yaw = 0
+  a.pitch = 0
+  a.weapon = 4
+  a.fire = true
+  room.tick(5.1)
+  assert.equal(c.hp, 100)
+  assert.ok(b.hp < 100)
+  assert.equal(d.hp, 100)
+  assert.equal(a.hitTo, b.id)
+})
+
+test("раунд кончается, когда выбита вся команда", async () => {
+  const { room, ps } = await squad("rounds", 4)
+  room.tick(5)
+  const [a, b, , d] = ps
+  aimAt(a, b, room, 5.1, true)
+  assert.equal(b.hp, 0)
+  assert.equal(room.winner, -1) // у команды 1 ещё жив d
+  aimAt(a, d, room, 6.5, true)
+  assert.equal(d.hp, 0)
+  assert.equal(room.winner, 0)
+  assert.deepEqual(room.teams, [1, 0])
+  assert.equal(a.score, 2) // два убийства
+  room.tick(10)
+  assert.ok(ps.every((p) => p.hp === 100)) // новый раунд, все живы
+})
+
+test("командный бой: возрождение и победа по убийствам команды", async () => {
+  const { room, ps } = await squad("tdm", 4, 2)
+  room.tick(5)
+  const [a, b, c, d] = ps
+  aimAt(a, b, room, 5.1, true)
+  assert.equal(room.teams[0], 1)
+  room.tick(7)
+  assert.equal(b.hp, 100) // возродился
+  aimAt(c, d, room, 8, true)
+  assert.equal(room.teams[0], 2)
+  assert.equal(room.winner, 0)
+})
+
+test("каждый за себя: бьют все по всем", async () => {
+  const { room, ps } = await squad("dm", 3, 1)
+  room.tick(5)
+  const [a, , c] = ps
+  assert.equal(a.side, c.side) // одна команда по цвету, но всё равно враги
+  aimAt(a, c, room, 5.1, true)
+  assert.equal(c.hp, 0)
+  assert.equal(room.winner, a.id)
+})
+
+test("зашёл посреди раунда — ждёт следующего", async () => {
+  const { room, ps } = await squad("rounds", 2)
+  room.tick(5)
+  const late = room.join(room.pickSide(0), 0, "L", 6, room.free())
+  assert.equal(late.hp, 0)
+  assert.equal(late.spec, true)
+  const [a, b] = ps
+  const foe = late.side === b.side ? b : a
+  const shooter = foe === b ? a : b
+  aimAt(shooter, foe, room, 6.2, true)
+  assert.notEqual(room.winner, -1)
+  room.tick(10)
+  assert.equal(late.hp, 100)
+  assert.equal(late.spec, false)
+})
+
+test("ушёл игрок — команды выравниваются, без соперников — разминка", async () => {
+  const { room, ps } = await squad("rounds", 4)
+  room.leave(1)
+  room.leave(3) // в команде 1 никого — 2 на 0
+  assert.equal(room.count(0), 1)
+  assert.equal(room.count(1), 1)
+  assert.ok(room.viable())
+  room.leave(0)
+  assert.equal(room.viable(), false)
+  assert.equal(room.start, 0)
+})
+
+test("своя слеповая перед собой ослепляет, отвернулся — почти нет", async () => {
+  const m = await import("../public/sim.js")
+  const blindOf = (turn) => {
+    const room = new m.Room(() => 0.5)
+    const a = room.join(0, 0, "A", 0)
+    room.join(1, 0, "B", 0)
+    room.tick(5)
+    a.x = 0
+    a.z = 9
+    a.yaw = 0
+    a.pitch = -0.1
+    a.control({ x: 0, z: 9, yaw: 0, pitch: -0.1, weapon: 0, round: room.round, flashN: 1 }, 5.01, room)
+    a.yaw = turn
+    for (let t = 5.04; t < 7; t += 0.02) room.tick(t)
+    return a.blindAmt || 0
+  }
+  assert.ok(blindOf(0) > 0.6) // смотрит на вспышку
+  assert.ok(blindOf(Math.PI) < 0.25) // отвернулся
+})
+
+test("разброс: стоя точно, на бегу и в прыжке — мимо, AWP без прицела неточен", async () => {
+  const { spreadOf } = await import("../public/sim.js")
+  assert.ok(spreadOf(0, {}) < 0.006)
+  assert.ok(spreadOf(0, { spd: 4.6 }) > 0.04)
+  assert.ok(spreadOf(0, { air: true }) > 0.1)
+  assert.ok(spreadOf(0, { crouch: true }) < spreadOf(0, {}))
+  assert.ok(spreadOf(1, { ads: true }) < 0.001)
+  assert.ok(spreadOf(1, {}) > 0.05)
+  assert.equal(spreadOf(2, { spd: 5 }), 0) // нож
+})
+
+test("очередь из AK разлетается сильнее одиночного", async () => {
+  const m = await import("../public/sim.js")
+  let r = 0
+  const room = new m.Room(() => ((r = (r * 9301 + 49297) % 233280), r / 233280))
+  const a = room.join(0, 0, "A", 0)
+  room.join(1, 0, "B", 0)
+  room.tick(5)
+  a.fire = true
+  const offs = []
+  for (let k = 0; k < 15; k++) {
+    a.delay = 0
+    room.tick(5.1 + k * 0.1)
+    offs.push(Math.hypot(...a.sd))
+  }
+  const first = offs[0],
+    late = offs.slice(8).reduce((x, y) => x + y, 0) / 7
+  assert.ok(first < 0.005)
+  assert.ok(late > first * 2)
+})
+
+test("компенсация задержки: попадание туда, где цель была на экране стрелка", async () => {
+  const m = await import("../public/sim.js")
+  const room = new m.Room(() => 0.5)
+  const a = room.join(0, 0, "A", 0)
+  const b = room.join(1, 0, "B", 0)
+  room.tick(5)
+  a.x = 0
+  a.z = 9
+  a.yaw = 0
+  a.pitch = 0
+  a.weapon = 1
+  a.ads = true
+  // b стоял в прицеле, а потом за 0.2 с ушёл на 2 м в сторону
+  b.x = 0
+  b.z = 5
+  for (let t = 5.02; t <= 5.2; t += 0.02) room.tick(t)
+  b.x = 2
+  for (let t = 5.22; t <= 5.4; t += 0.02) room.tick(t)
+  a.lag = 0.3 // стрелок видел b ещё на старом месте
+  a.delay = 0
+  a.fire = true
+  room.tick(5.42)
+  assert.ok(b.hp < 100)
+})
+
+test("нож в спину убивает сразу, в лицо — нет", async () => {
+  const m = await import("../public/sim.js")
+  const hit = (yawB) => {
+    const room = new m.Room(() => 0.5)
+    const a = room.join(0, 0, "A", 0)
+    const b = room.join(1, 0, "B", 0)
+    room.tick(5)
+    a.x = b.x = 0
+    a.z = 7.2
+    b.z = 6
+    a.yaw = 0
+    a.pitch = Math.atan(-0.2 / 1.2)
+    b.yaw = yawB
+    a.weapon = 2
+    a.delay = 0
+    a.fire = true
+    room.tick(5.1)
+    return b.hp
+  }
+  assert.equal(hit(0), 0) // b смотрит от a (−z) — удар в спину
+  assert.ok(hit(Math.PI) > 0) // b смотрит на a
+})

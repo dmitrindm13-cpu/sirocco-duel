@@ -1,6 +1,6 @@
-// Правила дуэли. Работают на телефоне, который создал комнату (хост).
-// Порт server.py: те же оружие, урон, раунды до 5 побед.
-// Новое: хедшоты, движение считается у игрока и проверяется хостом.
+// Правила боя. Работают на телефоне, который создал комнату (хост).
+// До 6 игроков: две команды (до 3 на 3) или каждый за себя.
+// Хедшоты, урон по частям тела, движение считается у игрока и проверяется хостом.
 
 // [интервал, урон, магазин, перезарядка]
 export const STATS = [
@@ -20,8 +20,10 @@ export const WIN = 5
 // Режимы матча
 export const MODES = {
   rounds: "Раунды",
-  dm: "Бой насмерть",
+  tdm: "Командный бой",
+  dm: "Каждый за себя",
 }
+export const MAX_PLAYERS = 6
 export const ARMS = {
   all: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
   knives: [2, 3],
@@ -58,6 +60,28 @@ export const HEAD = 1.45 // выше этой высоты — голова
 export const TOP = 1.91
 export const RADIUS = 0.35
 export const isKnife = (w) => w === 2 || w === 3
+// Разброс пуль (радианы): от бедра / в прицеле — [стоя, на бегу, в прыжке]; [рост за выстрел, предел]
+const PISTOL_SPREAD = { hip: [0.006, 0.026, 0.08], ads: [0.004, 0.022, 0.08], bloom: [0.008, 0.03] }
+export const SPREAD = {
+  0: { hip: [0.0045, 0.05, 0.11], ads: [0.0016, 0.042, 0.11], bloom: [0.0045, 0.032] }, // AK
+  1: { hip: [0.065, 0.08, 0.16], ads: [0.0008, 0.07, 0.16], bloom: [0, 0] }, // AWP: без прицела — в молоко
+  4: { hip: [0.008, 0.032, 0.09], ads: [0.005, 0.028, 0.09], bloom: [0.014, 0.045] }, // Deagle
+  9: { hip: [0.007, 0.03, 0.09], ads: [0.004, 0.026, 0.09], bloom: [0.014, 0.045] }, // револьвер
+  10: { hip: [0.009, 0.026, 0.08], ads: [0.006, 0.022, 0.08], bloom: [0.005, 0.035] }, // пистолет-пулемёт
+}
+// насколько неточен выстрел сейчас: скорость, прыжок, присед, прицел, очередь
+export function spreadOf(w, { spd = 0, air = false, crouch = false, ads = false, bloom = 0 } = {}) {
+  if (isKnife(w)) return 0
+  const S = SPREAD[w] || PISTOL_SPREAD,
+    [base, move, jump] = ads ? S.ads : S.hip,
+    mv = Math.min(1, spd / 4.6)
+  let s = base + move * mv * mv + (air ? jump : 0) + Math.min(S.bloom[1], bloom)
+  if (crouch && !air) s *= 0.72
+  return s
+}
+export const bloomStep = (w) => (SPREAD[w] || PISTOL_SPREAD).bloom[0]
+// разброс от очереди остывает только после паузы в стрельбе
+export const coolBloom = (b, pause) => Math.max(0, b - Math.max(0, pause - 0.15) * 0.22)
 export const CROUCH_EYE = 1.05
 export const LEAN = 0.42
 export const eyeOf = (p) => (p.crouch ? CROUCH_EYE : EYE)
@@ -185,25 +209,47 @@ export function slide(x, z, nx, nz) {
   return [x, z]
 }
 
-export function spawn(side) {
-  return { x: 0, z: 19 * (1 - 2 * side), yaw: Math.PI * side }
+// Точка появления команды: k — номер бойца в команде
+const SPAWN_X = [0, -2.6, 2.6, -5, 5, -1.3]
+export function spawn(side, k = 0) {
+  return { x: SPAWN_X[k % SPAWN_X.length], z: 19 * (1 - 2 * side), yaw: Math.PI * side }
 }
+const ZONE_MULT = { head: 2.5, belly: 1.25, chest: 1, arm: 0.75, legs: 0.75 }
 
 export class Player {
-  constructor(side, skin, name = "") {
+  constructor(side, skin, name = "", id = side) {
+    this.id = id
     this.side = side
     this.skin = skin
     this.name = name
-    this.score = 0
+    this.score = 0 // убийства
+    this.deaths = 0
     this.seq = 0 // число выстрелов
     this.hits = 0 // число попаданий
     this.heads = 0 // число хедшотов
     this.reloads = 0
     this.lastReloadReq = 0
+    this.lag = 0 // на сколько секунд назад стрелок видит остальных (задержка сети + плавность)
+    this.hist = [] // где был боец: [время, x, z, y, присед, наклон, поворот]
     this.reset()
   }
-  reset() {
-    const s = spawn(this.side)
+  // поза бойца в момент времени t (для компенсации задержки, как в CS)
+  poseAt(t) {
+    const h = this.hist
+    if (!h.length || t >= h[h.length - 1][0]) return this
+    let i = h.length - 1
+    while (i > 0 && h[i - 1][0] > t) i--
+    const b = h[i],
+      a = h[Math.max(0, i - 1)],
+      k = a === b ? 0 : Math.max(0, Math.min(1, (t - a[0]) / (b[0] - a[0] || 1)))
+    return { id: this.id, x: a[1] + (b[1] - a[1]) * k, z: a[2] + (b[2] - a[2]) * k, y: a[3] + (b[3] - a[3]) * k, crouch: k < 0.5 ? a[4] : b[4], lean: a[5] + (b[5] - a[5]) * k, yaw: k < 0.5 ? a[6] : b[6], hp: this.hp }
+  }
+  record(now) {
+    this.hist.push([now, this.x, this.z, this.y, this.crouch, this.lean || 0, this.yaw])
+    while (this.hist.length && now - this.hist[0][0] > 0.6) this.hist.shift()
+  }
+  reset(k = 0) {
+    const s = spawn(this.side, k)
     this.x = s.x
     this.z = s.z
     this.yaw = s.yaw
@@ -212,7 +258,6 @@ export class Player {
     this.crouch = false
     this.hp = 100
     this.fire = false
-    this.weapon = 0
     this.ammo = STATS.map((s) => s[2])
     this.reload = 0
     this.delay = 0
@@ -222,6 +267,12 @@ export class Player {
     this.weapon = ARMS[cfg.arms][0]
     this.respawnAt = 0
     this.blindUntil = 0
+    this.spec = false // зашёл посреди раунда — ждёт следующего
+    this.spd = 0 // скорость по данным движения
+    this.bloom = 0 // разброс от очереди
+    this.lastShot = 0
+    this.ads = false
+    this.sd = [0, 0]
   }
   control(m, now, room) {
     const num = (v, lim, d = 0) => {
@@ -232,6 +283,7 @@ export class Player {
     this.pitch = num(m.pitch, 1.4, 0)
     this.fire = !!m.fire
     this.crouch = !!m.crouch
+    this.ads = !!m.ads
     this.lean = num(m.lean, 1, 0)
     this.ts = num(m.ts, 1e12, 0)
     this.y = num(m.y, 1.6, 0)
@@ -242,6 +294,8 @@ export class Player {
       this.delay = Math.max(this.delay, now + 0.22)
       this.reload = 0
     }
+    // разминка (нет соперника) или идёт бой
+    const free = room.live(now) || !room.viable()
     // гранаты: счётчики бросков от игрока
     for (const [k, type] of [
       ["smokeN", 0],
@@ -250,7 +304,7 @@ export class Player {
       const n = m[k] | 0
       if (n > (this["last" + k] || 0)) {
         this["last" + k] = n
-        if (this.nades[type] > 0 && this.hp > 0 && (room.live(now) || !room.players[1 - this.side])) {
+        if (this.nades[type] > 0 && this.hp > 0 && free) {
           this.nades[type]--
           room.throwNade(this, type, now)
         }
@@ -262,15 +316,16 @@ export class Player {
       this.refill(now)
     }
     // Движение: позицию считает сам игрок, хост проверяет стены и скорость
-    const alone = !room.players[1 - this.side]
-    if ((room.live(now) || alone) && m.round === room.round && this.hp > 0) {
+    if (free && m.round === room.round && this.hp > 0) {
       const x = num(m.x, 30, this.x),
         z = num(m.z, 30, this.z),
         dt = Math.min(0.5, now - (this.moved || now)),
         max = speedOf(this.weapon) * 1.25 * dt + 0.6
-      if (Math.hypot(x - this.x, z - this.z) <= max && !blocked(x, z)) {
+      const d = Math.hypot(x - this.x, z - this.z)
+      if (d <= max && !blocked(x, z)) {
         this.x = x
         this.z = z
+        if (dt > 0.005) this.spd += (Math.min(8, d / dt) - this.spd) * Math.min(1, dt * 8)
       }
     }
     this.moved = now
@@ -289,21 +344,12 @@ export class Player {
       this.reload = 0
     }
   }
-  // Возвращает урон по сопернику (0 если мимо)
-  shoot(q, now) {
-    if (!this.fire || this.delay > now || this.reload || this.hp <= 0) return 0
+  // Попадает ли луч взгляда в бойца q: {t — дистанция, zone} или null
+  hitTest(q, yaw = this.yaw, pitch = this.pitch) {
     const i = this.weapon,
-      [rate, points, cap] = STATS[i]
-    if (cap && !this.ammo[i]) {
-      this.refill(now)
-      return 0
-    }
-    this.seq++
-    this.delay = now + rate
-    if (cap) this.ammo[i]--
-    if (!q || q.hp <= 0) return 0
-    const dx = -Math.sin(this.yaw),
-      dz = -Math.cos(this.yaw),
+      cap = STATS[i][2],
+      dx = -Math.sin(yaw),
+      dz = -Math.cos(yaw),
       // выглядывание: глаз стрелка и корпус цели смещаются вбок
       sl = (this.lean || 0) * LEAN,
       tl = (q.lean || 0) * LEAN * 0.8,
@@ -313,36 +359,85 @@ export class Player {
       z = q.z - Math.sin(q.yaw) * tl - ez,
       t = dx * x + dz * z,
       side = Math.abs(x * dz - z * dx),
-      y = this.y + eyeOf(this) + Math.tan(this.pitch) * t,
+      y = this.y + eyeOf(this) + Math.tan(pitch) * t,
       range = cap ? 70 : 2,
       base = q.y || 0,
       top = base + (q.crouch ? 1.35 : TOP),
       head = base + (q.crouch ? 0.95 : HEAD)
-    if (!(t > 0 && t < range && clear3(ex, this.y + eyeOf(this), ez, dx, dz, Math.tan(this.pitch), t))) return 0
-    // урон по частям тела: голова ×2.5, живот ×1.25, грудь ×1, руки и ноги ×0.75
-    let dmg = 0,
-      zone = ""
+    if (!(t > 0 && t < range && clear3(ex, this.y + eyeOf(this), ez, dx, dz, Math.tan(pitch), t))) return null
+    // части тела: голова ×2.5, живот ×1.25, грудь ×1, руки и ноги ×0.75
+    let zone = ""
     const c = q.crouch ? 0.7 : 1,
       rel = y - base
-    if (y > head && y < top && side < 0.3) {
-      zone = "head"
-      this.heads++
-    } else if (y > base && y <= head + 0.05 && side < 0.405) {
+    if (y > head && y < top && side < 0.3) zone = "head"
+    else if (y > base && y <= head + 0.05 && side < 0.405) {
       if (rel < 0.85 * c) zone = "legs"
       else if (side > 0.25) zone = "arm"
       else if (rel < 1.1 * c) zone = "belly"
       else zone = "chest"
     }
-    if (!zone) return 0
-    const mult = isKnife(i) ? 1 : { head: 2.5, belly: 1.25, chest: 1, arm: 0.75, legs: 0.75 }[zone]
-    dmg = Math.round(points * mult)
+    return zone ? { t, zone } : null
+  }
+  // Выстрел по ближайшему из противников на линии огня.
+  // Возвращает {q, dmg, zone, was} или null.
+  shoot(foes, now, rand = Math.random) {
+    if (!this.fire || this.delay > now || this.reload || this.hp <= 0) return null
+    const i = this.weapon,
+      [rate, points, cap] = STATS[i]
+    if (cap && !this.ammo[i]) {
+      this.refill(now)
+      return null
+    }
+    this.seq++
+    this.delay = now + rate
+    if (cap) this.ammo[i]--
+    // разброс: пуля уходит в случайную точку конуса
+    if (this.spd && now - (this.moved || 0) > 0.25) this.spd = 0 // давно нет движения
+    this.bloom = coolBloom(this.bloom, now - this.lastShot)
+    const cone = spreadOf(i, { spd: this.spd, air: this.y > 0.05, crouch: this.crouch, ads: this.ads, bloom: this.bloom }),
+      r = cone * Math.sqrt(rand()),
+      a = rand() * Math.PI * 2
+    this.sd = [+(r * Math.cos(a)).toFixed(4), +(r * Math.sin(a)).toFixed(4)]
+    this.bloom += bloomStep(i)
+    this.lastShot = now
+    const yaw = this.yaw + this.sd[0],
+      pitch = this.pitch + this.sd[1]
+    let best = null
+    for (const q of foes || []) {
+      if (!q || q === this || q.hp <= 0) continue
+      // цель там, где её видел стрелок (с учётом задержки), а не где она сейчас
+      const pose = this.lag ? q.poseAt(now - this.lag) : q,
+        h = this.hitTest(pose, yaw, pitch)
+      if (h && (!best || h.t < best.t)) best = { ...h, q, pose }
+    }
+    if (!best) return null
+    const { q, pose } = best
+    let { zone } = best,
+      dmg = Math.round(points * (isKnife(i) ? 1 : ZONE_MULT[zone]))
+    // нож в спину — сразу насмерть
+    if (isKnife(i)) {
+      const dx = this.x - pose.x,
+        dz = this.z - pose.z,
+        d = Math.hypot(dx, dz) || 1
+      if ((-Math.sin(pose.yaw) * dx - Math.cos(pose.yaw) * dz) / d < -0.35) {
+        zone = "back"
+        dmg = 150
+      }
+    }
+    const was = q.hp
+    if (zone === "head") this.heads++
     this.zone = zone
     this.hits++
+    this.hitTo = q.id
+    this.hitDmg = dmg
     q.hp = Math.max(0, q.hp - dmg)
-    return dmg
+    q.lastBy = this.id
+    return { q, dmg, zone, was }
   }
   state() {
     return {
+      id: this.id,
+      side: this.side,
       x: +this.x.toFixed(3),
       z: +this.z.toFixed(3),
       yaw: +this.yaw.toFixed(3),
@@ -353,13 +448,18 @@ export class Player {
       ts: Math.round(this.ts || 0),
       hp: this.hp,
       score: this.score,
+      deaths: this.deaths,
       weapon: this.weapon,
       life: this.life || 0,
       respawn: this.hp <= 0 && this.respawnAt ? 1 : 0,
+      spec: this.spec ? 1 : 0,
       skin: this.skin,
       seq: this.seq,
       hits: this.hits,
       heads: this.heads,
+      hitTo: this.hitTo ?? -1,
+      sd: this.sd,
+      hitDmg: this.hitDmg || 0,
       ammo: this.ammo[this.weapon],
       reloading: !!this.reload,
       name: this.name,
@@ -373,9 +473,10 @@ export class Player {
 export class Room {
   constructor(rand = Math.random, cfg) {
     this.cfg = normConfig(cfg)
-    this.players = [null, null]
+    this.players = new Array(MAX_PLAYERS).fill(null)
+    this.teams = [0, 0] // раунды или убийства команд
     this.start = 0
-    this.winner = -1
+    this.winner = -1 // команда (раунды, командный бой) или id игрока (каждый за себя); -2 — ничья
     this.round = 1
     this.tickNo = 0
     this.rand = rand
@@ -386,10 +487,56 @@ export class Room {
     this.nadeId = 0
     this.lastTick = 0
   }
+  get list() {
+    return this.players.filter(Boolean)
+  }
+  get ffa() {
+    return this.cfg.mode === "dm"
+  }
+  count(side) {
+    return this.list.filter((p) => p.side === side).length
+  }
+  free() {
+    return this.players.indexOf(null)
+  }
+  // в какую команду поставить нового: в меньшую, при равенстве — по желанию
+  pickSide(pref = 0) {
+    const a = this.count(0),
+      b = this.count(1)
+    return a === b ? (pref ? 1 : 0) : a < b ? 0 : 1
+  }
+  // можно ли начинать бой
+  viable() {
+    return this.ffa ? this.list.length >= 2 : this.count(0) > 0 && this.count(1) > 0
+  }
+  foes(p) {
+    return this.list.filter((q) => q !== p && (this.ffa || q.side !== p.side))
+  }
   event(e) {
     e.seq = ++this.evSeq
     this.events.push(e)
-    if (this.events.length > 12) this.events.shift()
+    if (this.events.length > 16) this.events.shift()
+  }
+  // расставляем всех по точкам своей команды
+  place(p) {
+    const mates = this.list.filter((q) => q.side === p.side)
+    p.reset(Math.max(0, mates.indexOf(p)))
+  }
+  resetAll() {
+    for (const p of this.list) this.place(p)
+    this.nadesInAir = []
+    this.smokes = []
+  }
+  restart(now, delay = 3) {
+    for (const p of this.list) {
+      p.score = 0
+      p.deaths = 0
+    }
+    this.teams = [0, 0]
+    this.resetAll()
+    this.winner = -1
+    this.round++
+    this.start = now + delay
   }
   throwNade(p, type, now) {
     const pitch = p.pitch + 0.12,
@@ -408,9 +555,10 @@ export class Room {
       vy: dy * sp + 2,
       vz: dz * sp,
       fuse: now + (type ? 1.5 : 1.7),
-      owner: p.side,
+      owner: p.id,
+      ownerSide: p.side,
     })
-    this.event({ k: "throw", type, side: p.side })
+    this.event({ k: "throw", type, side: p.side, by: p.id })
   }
   stepNades(now, dt) {
     const inWall = (x, y, z) => {
@@ -466,8 +614,8 @@ export class Room {
           this.event({ k: "smoke", x: g.x, y: g.y, z: g.z })
         } else {
           this.event({ k: "flash", x: g.x, y: g.y, z: g.z })
-          for (const q of this.players) {
-            if (!q || q.hp <= 0) continue
+          for (const q of this.list) {
+            if (q.hp <= 0) continue
             const ey = q.y + eyeOf(q),
               tx = g.x - q.x,
               tz = g.z - q.z,
@@ -480,7 +628,8 @@ export class Room {
               fz = -Math.cos(q.yaw) * Math.cos(q.pitch),
               dot = (fx * tx + fy * ty + fz * tz) / dist,
               face = Math.max(0, Math.min(1, (dot + 0.25) / 1.15)),
-              amt = Math.max(0, 1 - dist / 24) * (0.25 + 0.75 * face) * (q.side === g.owner ? 0.3 : 1)
+              // как в жизни: слепит всех, кто смотрит, и бросившего тоже; отвернулся — слабее
+              amt = Math.max(0, 1 - dist / 24) * (0.15 + 0.85 * face)
             if (amt < 0.05) continue
             q.blindSeq = (q.blindSeq || 0) + 1
             q.blindAmt = amt
@@ -494,113 +643,156 @@ export class Room {
     this.smokes = this.smokes.filter((s) => now < s.until)
   }
   live(now) {
-    return !!(this.players[0] && this.players[1]) && now >= this.start && this.winner < 0
+    return this.viable() && now >= this.start && this.winner === -1
   }
-  join(side, skin, name, now) {
-    const p = new Player(side, skin, name)
+  // новый игрок; slot — номер места (по умолчанию первое свободное)
+  join(side, skin, name, now, slot = this.players[side] ? this.free() : side) {
+    if (slot < 0 || slot >= MAX_PLAYERS) return null
+    const was = this.viable(),
+      p = new Player(side, skin, name, slot)
     p.cfg = this.cfg
-    p.reset()
-    this.players[side] = p
-    const other = this.players[1 - side]
-    if (other) {
-      other.reset()
-      other.score = 0
+    this.players[slot] = p
+    this.place(p)
+    if (!was && this.viable()) this.restart(now)
+    else if (was) {
+      if (this.cfg.mode === "rounds") {
+        // посреди раунда — ждёт следующего, в отсчёте — сразу в строй
+        if (now >= this.start || this.winner !== -1) {
+          p.hp = 0
+          p.spec = true
+        }
+      } else if (now >= this.start) this.respawn(p)
     }
-    this.winner = -1
-    this.round++
-    this.start = now + 3
+    this.event({ k: "join", id: slot })
     return p
   }
-  leave(side) {
-    this.players[side] = null
-    const other = this.players[1 - side]
-    if (other) {
-      other.reset()
-      other.score = 0
+  leave(id) {
+    const p = this.players[id]
+    if (!p) return
+    this.players[id] = null
+    this.event({ k: "leave", id, name: p.name })
+    // перекос команд (3 на 1) — переводим последнего вошедшего
+    if (!this.ffa)
+      for (let n = 0; n < 3; n++) {
+        const a = this.count(0),
+          b = this.count(1)
+        if (Math.abs(a - b) < 2) break
+        const from = a > b ? 0 : 1,
+          mv = this.list.filter((q) => q.side === from).pop()
+        mv.side = 1 - from
+        this.event({ k: "swap", id: mv.id, side: mv.side })
+      }
+    if (!this.viable()) {
+      // соперников не осталось — разминка
+      for (const q of this.list) {
+        q.score = 0
+        q.deaths = 0
+      }
+      this.teams = [0, 0]
+      this.resetAll()
+      this.winner = -1
+      this.round++
+      this.start = 0
     }
-    this.winner = -1
-    this.round++
-    this.start = 0
   }
-  respawn(a, enemy) {
+  // возрождение подальше от противников
+  respawn(a) {
+    const enemies = this.foes(a).filter((q) => q.hp > 0)
     let best = SPAWNS[0],
       bd = -1
     for (const sp of SPAWNS) {
       if (blocked(sp[0], sp[1])) continue
-      const d = enemy && enemy.hp > 0 ? Math.hypot(sp[0] - enemy.x, sp[1] - enemy.z) + this.rand() * 4 : this.rand() * 10
+      const near = enemies.length ? Math.min(...enemies.map((q) => Math.hypot(sp[0] - q.x, sp[1] - q.z))) : 0,
+        d = near + this.rand() * (enemies.length ? 4 : 10)
       if (d > bd) {
         bd = d
         best = sp
       }
     }
-    const score = a.score
+    const { score, deaths } = a
     a.reset()
     a.score = score
+    a.deaths = deaths
     a.x = best[0]
     a.z = best[1]
     a.yaw = best[2]
     a.life = (a.life || 0) + 1
   }
+  kill(a, q, now) {
+    a.score++
+    q.deaths++
+    this.event({ k: "kill", by: a.id, to: q.id, w: a.weapon, head: a.zone === "head" ? 1 : 0 })
+    if (this.cfg.mode === "rounds") return
+    q.respawnAt = now + 1.6
+    if (this.cfg.mode === "tdm") {
+      this.teams[a.side]++
+      if (this.teams[a.side] >= this.cfg.win) {
+        this.winner = a.side
+        this.start = now + 5
+      }
+    } else if (a.score >= this.cfg.win) {
+      this.winner = a.id
+      this.start = now + 5
+    }
+  }
+  matchOver() {
+    if (this.winner < 0) return false
+    if (this.ffa) return (this.players[this.winner]?.score || 0) >= this.cfg.win
+    return this.teams[this.winner] >= this.cfg.win
+  }
   tick(now) {
-    const p = this.players
+    const ps = this.list
     this.tickNo++
-    if (p[0] && p[1] && now >= this.start) {
-      if (this.winner >= 0) {
-        if (p[this.winner].score >= this.cfg.win || this.cfg.mode === "dm") for (const a of p) a.score = 0
-        for (const a of p) a.reset()
-        this.nadesInAir = []
-        this.smokes = []
-        this.winner = -1
-        this.round++
-        this.start = now + 2
-      } else if (this.cfg.mode === "dm") {
-        // бой насмерть: убитый сразу возрождается в случайной точке
-        for (const a of p) {
-          a.update(now)
-          if (a.hp <= 0 && a.respawnAt && now >= a.respawnAt) this.respawn(a, p[1 - a.side])
-        }
-        const order = this.rand() < 0.5 ? [0, 1] : [1, 0]
-        for (const i of order) {
-          const q = p[1 - i],
-            was = q.hp
-          p[i].shoot(q, now)
-          if (was > 0 && q.hp <= 0) {
-            p[i].score++
-            q.respawnAt = now + 1.6
-            this.event({ k: "kill", by: i })
-            if (p[i].score >= this.cfg.win) {
-              this.winner = i
-              this.start = now + 5
-            }
-          }
+    for (const a of ps) {
+      a.update(now)
+      a.record(now)
+    }
+    if (this.viable() && now >= this.start) {
+      if (this.winner !== -1) {
+        // пауза после раунда кончилась
+        if (this.matchOver() || this.cfg.mode !== "rounds") this.restart(now, 3)
+        else {
+          this.resetAll()
+          this.winner = -1
+          this.round++
+          this.start = now + 2
         }
       } else {
-        for (const a of p) a.update(now)
-        const order = this.rand() < 0.5 ? [0, 1] : [1, 0]
-        for (const i of order) {
-          p[i].shoot(p[1 - i], now)
-          if (!p[1 - i].hp) {
-            this.winner = i
-            p[i].score++
-            this.start = now + (p[i].score >= this.cfg.win ? 5 : 2.5)
-            break
+        if (this.cfg.mode !== "rounds")
+          for (const a of ps) if (a.hp <= 0 && a.respawnAt && now >= a.respawnAt) this.respawn(a)
+        // стреляют в случайном порядке, чтобы никто не имел преимущества
+        const order = ps.slice()
+        for (let i = order.length - 1; i > 0; i--) {
+          const j = Math.floor(this.rand() * (i + 1))
+          ;[order[i], order[j]] = [order[j], order[i]]
+        }
+        for (const a of order) {
+          const r = a.shoot(this.foes(a), now, this.rand)
+          if (r && r.was > 0 && r.q.hp <= 0) this.kill(a, r.q, now)
+          if (this.winner !== -1) break
+        }
+        if (this.cfg.mode === "rounds" && this.winner === -1) {
+          const alive = [0, 1].map((t) => ps.some((p) => p.side === t && p.hp > 0))
+          if (!alive[0] || !alive[1]) {
+            const w = alive[0] ? 0 : alive[1] ? 1 : -2
+            this.winner = w
+            if (w >= 0) this.teams[w]++
+            this.start = now + (w >= 0 && this.teams[w] >= this.cfg.win ? 5 : 2.5)
           }
         }
       }
+    } else if (!this.viable()) {
+      // разминка: можно пострелять по стенам
+      for (const a of ps) a.shoot([], now, this.rand)
     }
     const dt = Math.min(0.1, now - (this.lastTick || now))
     this.lastTick = now
     this.stepNades(now, dt)
-    // пока соперника нет — можно разминаться: стрелять по стенам
-    const solo = p[0] ? (p[1] ? null : p[0]) : p[1]
-    if (solo) {
-      solo.update(now)
-      solo.shoot(null, now)
-    }
     return {
       t: "s",
       n: this.tickNo,
-      players: p.map((a) => (a ? a.state() : null)),
+      players: this.players.map((a) => (a ? a.state() : null)),
+      teams: this.teams,
       wait: Math.max(0, Math.ceil(this.start - now)),
       winner: this.winner,
       round: this.round,

@@ -1,25 +1,38 @@
-Gunshots by kurt, CC0 1.0
-https://opengameart.org/content/gunshots
-Source files 22 Pistol.wav, 22 Magnum.wav, Black Powder.wav.
-Metal footsteps on concrete by Thimras, CC0 1.0
-https://opengameart.org/content/metal-footsteps-on-concrete
-Source file metal_steps.ogg.
-License https://creativecommons.org/publicdomain/zero/1.0/
-Edited excerpts, mono, normalized with fades. Playback pitch varies in game.
-These are game effects, not model-specific recordings.
+Звуки SIROCCO — только записи со свободной лицензией CC0 1.0 (общественное достояние).
+https://creativecommons.org/publicdomain/zero/1.0/
+Обработка: вырезан фрагмент, затухание, выравнивание громкости, AAC моно 44.1 кГц.
 
-Добавлено в версии 3:
-The Free Firearm Sound Library — OpenGameArt, CC0.
-  https://opengameart.org/content/the-free-firearm-sound-library
-  gun_ak* — AK-47, gun_awp* — винтовка Мосина, gun_heavy* — Colt 1911,
-  gun_pistol* — Walther PPQ, gun_silent* — Ruger Mark III (.22),
-  gun_revolver* — Smith & Wesson 642, gun_smg* — ППШ.
-Gun Reload Sounds — OpenGameArt, CC0. https://opengameart.org/content/gun-reload-sounds
-  reload_rifle.m4a, reload_pistol.m4a.
-Swishes Sound Pack — OpenGameArt, CC0. https://opengameart.org/content/swishes-sound-pack
-  knife*.m4a.
-Обработка: вырезан одиночный выстрел, нормализация громкости, AAC моно 44.1 кГц.
-25 CC0 bang / firework SFX — OpenGameArt, CC0. https://opengameart.org/content/25-cc0-bang-firework-sfx
-  nade_flash* (слеповая), nade_pop и nade_hiss (дымовая).
-Metal impact sounds — OpenGameArt, CC0. https://opengameart.org/content/metal-impact-sounds
-  nade_bounce (отскок гранаты), nade_pin (чека).
+Выстрелы (Freesound, CC0):
+  gun_ak*      — «An AK-47 being shot» (855841, 855842), serøutōnin--deprivəd
+  gun_awp0     — «Sniper Shot in Field 3 (M2010 ESR)» (855608), qubodup
+  gun_awp1     — «Sniper Rifle Instant Kill Shots 01» (524739), LilMati
+  gun_deagle0, gun_heavy1 — «Magnum Research Desert Eagle» (712310), areniporgen
+  gun_deagle1  — «Desert Eagle .50AE shot» (151071), vabadus
+  gun_heavy0   — «Desert Eagle Gunshot» (330634), elliotlp
+  gun_pistol0  — «9mm pistol shot» (427592), michorvath
+  gun_pistol1, gun_smg* — «S&W M&P9 Shield: one round fired» (703342), AnthonyChan0
+  gun_silent*  — «SIG Sauer P226 (Suppressed)» (828790), areniporgen
+  gun_revolver* — «357 Magnum Revolver Gunshot» (683186), Shark_Anthony
+
+Перезарядка (Freesound, CC0):
+  rl_ak_out, rl_ak_in — «AK-47 Assault Rifle being unloaded and reloaded» (674742), serøutōnin--deprivəd
+  rl_ak_bolt   — «AK-47 assault rifle being cocked 3x» (675008), serøutōnin--deprivəd
+  rl_awp_*     — «Bolt Action Rifle Reload» (508747), AugustSandberg
+  rl_p_*       — «A generic 9mm pistol being reloaded once» (854499), serøutōnin--deprivəd
+
+Ножи (Freesound, CC0):
+  kn_draw      — «Knife Draw» (411741), neilsher
+  kn_hit       — «Knife Stab Pull» (411742), neilsher
+  kn_slash*    — «KNIFE - 1/2/3» (573300, 573299, 573298), SamuelGremaud
+  bf_flip*     — «Butterfly Knife» (853769), funkyboiii123
+  bf_lock*     — «Ballisong Click» (431533), supersound23
+
+Шаги:
+  foot*        — Fantozzi's Footsteps (Stone), OpenGameArt, CC0
+                 https://opengameart.org/content/fantozzis-footsteps-grasssand-stone
+
+Гранаты (OpenGameArt, CC0):
+  25 CC0 bang / firework SFX — https://opengameart.org/content/25-cc0-bang-firework-sfx
+    nade_flash* (слеповая), nade_pop и nade_hiss (дымовая).
+  Metal impact sounds — https://opengameart.org/content/metal-impact-sounds
+    nade_bounce (отскок гранаты), nade_pin (чека).

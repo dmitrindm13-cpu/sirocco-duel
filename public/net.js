@@ -38,22 +38,28 @@ function peerError(e) {
   return "Ошибка связи: " + (e?.message || t || "неизвестно")
 }
 
-// Хост: создаёт комнату, держит правила, рассылает состояние.
+// Хост: создаёт комнату, держит правила, рассылает состояние всем гостям (до 5).
 export function host({ side, skin, name, code: wanted, config, onState, onEvent }) {
   let peer,
-    conn = null,
     timer = null,
     closed = false,
     me = null,
     code = wanted || newCode(),
     tries = 0,
-    netTries = 0
-  const room = new Room(Math.random, config)
+    netTries = 0,
+    tickN = 0
+  const room = new Room(Math.random, config),
+    conns = new Map(), // соединение → номер игрока
+    byPid = new Map() // постоянный id гостя → номер игрока (для переподключения)
   const api = {
     get conn() {
-      return conn
+      return [...conns.keys()].find((c) => c.open) || null
+    },
+    get conns() {
+      return conns
     },
     room,
+    id: 0,
     get code() {
       return code
     },
@@ -64,9 +70,10 @@ export function host({ side, skin, name, code: wanted, config, onState, onEvent 
     close() {
       closed = true
       timer?.()
-      try {
-        conn?.close()
-      } catch {}
+      for (const c of conns.keys())
+        try {
+          c.close()
+        } catch {}
       try {
         peer?.destroy()
       } catch {}
@@ -76,21 +83,33 @@ export function host({ side, skin, name, code: wanted, config, onState, onEvent 
       if (peer && peer.disconnected && !peer.destroyed) peer.reconnect()
     },
   }
+  const sentAt = new Map() // номер состояния → когда отправили (для замера пинга)
+  function broadcast(s) {
+    const open = [...conns.keys()].filter((c) => c.open)
+    // много гостей — шлём 25 раз в секунду, чтобы не забить канал
+    if (open.length > 2 && tickN % 2) return
+    sentAt.set(s.n, now())
+    if (sentAt.size > 300) sentAt.delete(sentAt.keys().next().value)
+    for (const c of open)
+      try {
+        c.send(s)
+      } catch {}
+  }
   function start() {
     peer = new window.Peer(PREFIX + code, { config: ICE, debug: 0 })
     peer.on("open", () => {
       if (closed) return
-      if (!me) me = room.join(side, skin, name, now())
-      onEvent({ type: "open", code, side })
+      if (!me) me = room.join(side, skin, name, now(), 0)
+      // хост видит гостей с задержкой плавности 0.11 с
+      me.lag = 0.11
+      api.id = me.id
+      onEvent({ type: "open", code, side: me.side, id: me.id })
       if (!timer)
         timer = ticker(() => {
+          tickN++
           const s = room.tick(now())
           onState(s)
-          if (conn?.open) {
-            try {
-              conn.send(s)
-            } catch {}
-          }
+          broadcast(s)
         }, 20)
     })
     peer.on("connection", (c) => {
@@ -98,49 +117,66 @@ export function host({ side, skin, name, code: wanted, config, onState, onEvent 
         c.on("data", (m) => {
           if (!m || typeof m !== "object") return
           if (m.t === "hello") {
-            if (conn && conn !== c && conn.open && !m.rejoin) {
-              c.send({ t: "err", error: "В комнате уже двое." })
+            const pid = String(m.pid || c.peer).slice(0, 64)
+            let id = byPid.get(pid)
+            // тот же игрок переподключился — возвращаем на его место
+            if (id !== undefined && room.players[id]) {
+              for (const [o, oid] of conns)
+                if (oid === id && o !== c) {
+                  conns.delete(o)
+                  try {
+                    o.close()
+                  } catch {}
+                }
+              const back = conns.get(c) !== id
+              conns.set(c, id)
+              c._lastN = 0
+              c.send({ t: "welcome", code, side: room.players[id].side, id })
+              if (back) onEvent({ type: "guest", name: room.players[id].name, rejoin: true })
+              return
+            }
+            const slot = room.free()
+            if (slot < 0) {
+              c.send({ t: "err", error: "Комната заполнена: уже 6 из 6." })
               setTimeout(() => c.close(), 300)
               return
             }
-            // гость всегда играет за противоположную команду
-            const s = 1 - side
-            if (conn === c && room.players[s]) {
-              c.send({ t: "welcome", code, side: s })
-              return
-            }
-            if (conn && conn !== c) {
-              const old = conn
-              conn = null
-              try {
-                old.close()
-              } catch {}
-            }
-            conn = c
+            const p = room.join(room.pickSide(m.side | 0), (m.skin | 0) % 6, String(m.name || "").slice(0, 16), now(), slot)
+            byPid.set(pid, p.id)
+            conns.set(c, p.id)
             c._lastN = 0
-            if (!room.players[s] || !m.rejoin)
-              room.join(s, (m.skin | 0) % 6, String(m.name || "").slice(0, 16), now())
-            c.send({ t: "welcome", code, side: s })
-            onEvent({ type: "guest", name: m.name, rejoin: !!m.rejoin })
-          } else if (m.t === "c" && conn === c) {
+            c.send({ t: "welcome", code, side: p.side, id: p.id })
+            onEvent({ type: "guest", name: m.name, rejoin: false })
+          } else if (m.t === "c") {
+            const id = conns.get(c)
+            if (id === undefined) return
             // пакеты могут прийти не по порядку — старые отбрасываем
             if (m.n <= c._lastN) return
             c._lastN = m.n
-            const p = room.players[1 - side]
-            if (p) p.control(m, now(), room)
+            const p = room.players[id]
+            if (!p) return
+            // пинг: сколько прошло с отправки состояния, которое гость уже видел
+            if (m.sn && sentAt.has(m.sn)) {
+              const r = now() - sentAt.get(m.sn)
+              c._rtt = (c._rtt || []).concat(r).slice(-25)
+              p.lag = Math.min(0.4, Math.min(...c._rtt) + 0.11)
+            }
+            p.control(m, now(), room)
           }
         })
         c.on("close", () => {
-          if (conn !== c) return
-          conn = null
+          const id = conns.get(c)
+          if (id === undefined) return
+          conns.delete(c)
           // даём 8 секунд на переподключение, затем считаем что игрок ушёл
           setTimeout(() => {
-            if (!conn && !closed && room.players[1 - side]) {
-              room.leave(1 - side)
-              onEvent({ type: "left" })
-            }
+            if (closed || [...conns.values()].includes(id) || !room.players[id]) return
+            const who = room.players[id].name
+            room.leave(id)
+            for (const [pid, v] of byPid) if (v === id) byPid.delete(pid)
+            onEvent({ type: "left", name: who })
           }, 8000)
-          onEvent({ type: "lost" })
+          onEvent({ type: "lost", id })
         })
       })
     })
@@ -160,7 +196,7 @@ export function host({ side, skin, name, code: wanted, config, onState, onEvent 
       }
       if (e.type === "network" || e.type === "server-error" || e.type === "socket-error") {
         // брокер недоступен: если игра уже идёт напрямую — не мешаем
-        if (conn?.open || me) return
+        if (conns.size || me) return
         // короткий сбой связи с брокером — пробуем ещё раз
         if (netTries++ < 4) {
           try {
@@ -171,6 +207,8 @@ export function host({ side, skin, name, code: wanted, config, onState, onEvent 
           return
         }
       }
+      // гость ушёл с концами — это не ошибка комнаты
+      if (e.type === "peer-unavailable") return
       onEvent({ type: "error", error: peerError(e) })
     })
   }
@@ -178,8 +216,19 @@ export function host({ side, skin, name, code: wanted, config, onState, onEvent 
   return api
 }
 
+// постоянный id игрока в этой вкладке: по нему хост узнаёт вернувшегося
+function playerId() {
+  try {
+    let v = sessionStorage.siroccoPid
+    if (!v) sessionStorage.siroccoPid = v = (crypto.randomUUID?.() || String(Math.random())).slice(0, 36)
+    return v
+  } catch {
+    return String(Math.random())
+  }
+}
+
 // Гость: подключается к хосту по коду комнаты.
-export function join({ code, side, skin, name, onState, onEvent }) {
+export function join({ code, side, skin, name, pid: fixedPid, onState, onEvent }) {
   let peer,
     conn,
     closed = false,
@@ -187,10 +236,15 @@ export function join({ code, side, skin, name, onState, onEvent }) {
     lastN = 0,
     retry = 0,
     helloTimer = 0,
-    ctrlN = 0
+    ctrlN = 0,
+    myId = -1
+  const pid = fixedPid || playerId()
   const api = {
     code,
     isHost: false,
+    get id() {
+      return myId
+    },
     get conn() {
       return conn
     },
@@ -201,6 +255,7 @@ export function join({ code, side, skin, name, onState, onEvent }) {
       if (conn?.open && welcomed) {
         ctrl.t = "c"
         ctrl.n = ++ctrlN
+        ctrl.sn = lastN
         try {
           conn.send(ctrl)
         } catch {}
@@ -231,7 +286,7 @@ export function join({ code, side, skin, name, onState, onEvent }) {
     }, 12000)
     c.on("open", () => {
       clearTimeout(fail)
-      const hello = () => c.open && c.send({ t: "hello", side, skin, name, rejoin: welcomed })
+      const hello = () => c.open && c.send({ t: "hello", side, skin, name, pid, rejoin: welcomed })
       hello()
       clearInterval(helloTimer)
       helloTimer = setInterval(() => (welcomed && retry === 0 ? clearInterval(helloTimer) : hello()), 1000)
@@ -248,7 +303,8 @@ export function join({ code, side, skin, name, onState, onEvent }) {
         lastN = 0
         clearInterval(helloTimer)
         side = m.side
-        onEvent({ type: first ? "open" : "back", code, side })
+        myId = m.id ?? side
+        onEvent({ type: first ? "open" : "back", code, side, id: myId })
       } else if (m.t === "s") {
         if (m.n <= lastN && lastN - m.n < 500) return // устаревший пакет
         lastN = m.n
@@ -266,7 +322,7 @@ export function join({ code, side, skin, name, onState, onEvent }) {
       return
     }
     if (++retry > 12) {
-      onEvent({ type: "error", error: "Соперник пропал. Войди снова." })
+      onEvent({ type: "error", error: "Хост комнаты пропал. Войди снова." })
       return
     }
     onEvent({ type: "lost" })

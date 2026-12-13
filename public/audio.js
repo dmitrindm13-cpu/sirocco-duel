@@ -21,6 +21,8 @@ function impulse(sec = 1.6, decay = 3.2) {
   return b
 }
 
+// сколько записей у звука (имя + номер)
+const VARIANTS = { foot: 6, gun_ak: 2, gun_awp: 2, gun_deagle: 2, gun_heavy: 2, gun_pistol: 2, gun_silent: 2, gun_revolver: 2, gun_smg: 2, kn_slash: 3, bf_flip: 4, bf_lock: 3 }
 export const sound = {
   get ready() {
     return !!ctx
@@ -46,9 +48,8 @@ export const sound = {
       const d = noise.getChannelData(0)
       for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1
       const list = []
-      for (const kind of ["step", "mid", "big", "short"]) for (let i = 0; i < (kind === "step" ? 4 : 2); i++) list.push([kind + i, "wav"])
-      for (const g of ["ak", "awp", "heavy", "pistol", "silent", "revolver", "smg"]) for (const i of [0, 1]) list.push(["gun_" + g + i, "m4a"])
-      for (const n of ["reload_rifle", "reload_pistol", "knife2", "knife5", "knife9", "nade_flash0", "nade_flash1", "nade_pop", "nade_hiss", "nade_bounce", "nade_pin"]) list.push([n, "m4a"])
+      for (const [k, n] of Object.entries(VARIANTS)) for (let i = 0; i < n; i++) list.push([k + i, "m4a"])
+      for (const n of ["rl_ak_out", "rl_ak_in", "rl_ak_bolt", "rl_awp_back", "rl_awp_fwd", "rl_p_out", "rl_p_in", "rl_p_slide", "kn_draw", "kn_hit", "nade_flash0", "nade_flash1", "nade_pop", "nade_hiss", "nade_bounce", "nade_pin"]) list.push([n, "m4a"])
       for (const [name, ext] of list) {
           fetch("audio/" + name + "." + ext)
             .then((r) => r.arrayBuffer())
@@ -70,11 +71,11 @@ export const sound = {
     if (master) master.gain.value = v
   },
   // воспроизвести запись
-  sample(kind, gain, pan = 0, rate = 1, wet = 0.2) {
+  sample(kind, gain, pan = 0, rate = 1, wet = 0.2, delay = 0) {
     if (!ctx) return false
-    const n = kind === "step" ? 4 : kind === "knife" ? 3 : 2,
-      // для gun_* выбираем одну из двух записей
-      buf = samples.get(kind === "knife" ? "knife" + [2, 5, 9][Math.floor(Math.random() * 3)] : samples.has(kind) ? kind : kind + Math.floor(Math.random() * n))
+    // несколько записей одного звука — берём случайную
+    const n = VARIANTS[kind] || 2,
+      buf = samples.get(samples.has(kind) ? kind : kind + Math.floor(Math.random() * n))
     if (!buf) return false
     const src = ctx.createBufferSource(),
       g = ctx.createGain(),
@@ -90,7 +91,7 @@ export const sound = {
       w.gain.value = wet
       p.connect(w).connect(verbIn)
     }
-    src.start()
+    src.start(ctx.currentTime + delay)
     return true
   },
   // короткий синтезированный звук
@@ -132,59 +133,79 @@ export const sound = {
   },
   shot(i, gain, pan = 0, dist = 0) {
     if (!ctx) return
-    const wet = 0.18 + Math.min(0.6, dist * 0.02)
+    const wet = 0.16 + Math.min(0.6, dist * 0.02)
     if (i === 2 || i === 3) return this.knife(gain, pan)
-    // настоящие записи оружия (The Free Firearm Sound Library, CC0)
-    const real = "gun_" + ["ak", "awp", "", "", "heavy", "pistol", "heavy", "silent", "pistol", "revolver", "smg"][i],
-      rr = i === 4 ? 0.94 : i === 5 ? 1.06 : i === 8 ? 0.97 : 1
-    // только настоящая запись, без синтетических «ударов»
-    if (this.sample(real, gain * (i === 7 ? 0.8 : 1.05), pan, rr, wet * (i === 1 ? 1.2 : 0.7))) return
-    const kind = i === 1 || i === 9 ? "big" : i === 0 || i === 4 || i === 6 ? "mid" : "short",
-      rate = i === 1 ? 0.78 : i === 4 ? 0.87 : i === 7 ? 1.25 : 1
-    if (this.sample(kind, gain * (i === 7 ? 0.45 : 1), pan, rate, wet)) {
-      this.tone(120, 0.16, gain * 0.35, { pan, type: "sine", to: 0.4 })
-      return
+    // настоящие записи (Freesound, CC0): AK-47, снайперская M2010, Desert Eagle, 9 мм, .357, P226 с глушителем
+    const real = "gun_" + ["ak", "awp", "", "", "deagle", "pistol", "heavy", "silent", "pistol", "revolver", "smg"][i],
+      rr = i === 5 ? 1.06 : i === 8 ? 0.97 : i === 10 ? 1.08 : 1
+    if (!this.sample(real, gain * (i === 7 ? 0.7 : 1.05), pan, rr, wet * (i === 1 ? 1.1 : 0.7))) this.tone(1050, 0.3, gain, { pan, wet })
+    // AWP: после выстрела слышно затвор
+    if (i === 1) {
+      this.sample("rl_awp_back", gain * 0.55, pan, 1, 0.04, 0.42)
+      this.sample("rl_awp_fwd", gain * 0.55, pan, 1, 0.04, 0.7)
     }
-    this.tone(6100, 0.09, gain, { pan })
-    this.tone(1050, i === 1 ? 0.88 : 0.4, gain * 1.6, { pan, wet })
-    this.tone(150, 0.19, gain * 0.7, { pan, type: "sine" })
   },
   knife(gain, pan = 0) {
-    if (this.sample("knife", gain * 0.9, pan, 0.9 + Math.random() * 0.2, 0.1)) return
+    if (this.sample("kn_slash", gain * 0.9, pan, 0.95 + Math.random() * 0.15, 0.06)) return
     this.tone(2400, 0.22, gain * 0.5, { pan, filter: "bandpass", q: 2.5, to: 0.35 })
-    this.tone(5200, 0.12, gain * 0.18, { pan, filter: "highpass", to: 1 })
   },
-  step(gain, pan = 0) {
-    if (!this.sample("step", gain, pan, 1, 0.08)) this.tone(600, 0.15, gain * 0.5, { pan })
+  knifeHit(gain = 0.8, pan = 0) {
+    this.sample("kn_hit", gain, pan, 0.95 + Math.random() * 0.1, 0.05)
   },
-  // перезарядка: магазин вынут, вставлен, затвор
+  // трюки ножа: перевороты бабочки, щелчок замка, прокрутка
+  knifeTrick(n) {
+    if (n === "flip") this.sample("bf_flip", 0.4, 0.15, 0.95 + Math.random() * 0.1, 0.03)
+    else if (n === "lock") this.sample("bf_lock", 0.5, 0.15, 1, 0.03)
+    else this.sample("kn_slash", 0.14, 0.1, 1.5, 0)
+  },
+  // шаг по камню: настоящие записи, без повтора одной и той же подряд
+  step(gain, pan = 0, rate = 1) {
+    if (!ctx) return
+    let k
+    do k = Math.floor(Math.random() * 6)
+    while (k === this.lastFoot && samples.has("foot" + ((k + 1) % 6)))
+    this.lastFoot = k
+    if (!this.sample("foot" + k, gain, pan, rate, 0.06)) this.tone(600, 0.12, gain * 0.3, { pan })
+  },
+  // перезарядка из настоящих записей: магазин вынуть — вставить — затвор
   reload(i, dur) {
     if (!ctx) return
-    if (this.sample(i < 2 ? "reload_rifle" : "reload_pistol", 0.55, 0.15, i === 1 ? 0.85 : 1, 0.05)) return
-    const big = i === 1
-    this.tone(3200, 0.05, 0.22, { delay: 0.05, filter: "bandpass", q: 4, to: 1 })
-    this.tone(700, 0.12, 0.18, { delay: dur * 0.25, filter: "bandpass", q: 2 })
-    this.tone(2500, 0.06, 0.32, { delay: dur * 0.62, filter: "bandpass", q: 5, to: 1 })
-    this.tone(180, 0.08, 0.3, { delay: dur * 0.62, type: "sine", to: 0.5 })
-    this.tone(big ? 1800 : 3600, 0.05, 0.3, { delay: dur * 0.82, filter: "bandpass", q: 6, to: 1 })
-    this.tone(big ? 1300 : 2800, 0.05, 0.28, { delay: dur * 0.9, filter: "bandpass", q: 6, to: 1 })
+    const g = 0.55,
+      p = 0.15
+    if (i === 0) {
+      this.sample("rl_ak_out", g, p, 1, 0.04, dur * 0.1)
+      this.sample("rl_ak_in", g, p, 1, 0.04, dur * 0.52)
+      this.sample("rl_ak_bolt", g, p, 1, 0.04, dur * 0.8)
+    } else if (i === 1) {
+      this.sample("rl_awp_back", g, p, 1, 0.04, dur * 0.08)
+      this.sample("rl_ak_out", g, p, 0.9, 0.04, dur * 0.28)
+      this.sample("rl_ak_in", g, p, 0.9, 0.04, dur * 0.58)
+      this.sample("rl_awp_fwd", g, p, 1, 0.04, dur * 0.84)
+    } else {
+      this.sample("rl_p_out", g, p, 1, 0.04, dur * 0.08)
+      this.sample("rl_p_in", g, p, 1, 0.04, dur * 0.45)
+      this.sample("rl_p_slide", g, p, 1, 0.04, dur * 0.76)
+    }
   },
-  draw(knife) {
-    this.tone(knife ? 4000 : 1400, 0.18, 0.12, { filter: "bandpass", q: 1.5, to: knife ? 1.8 : 0.7 })
-    if (!knife) this.tone(3000, 0.04, 0.2, { delay: 0.14, filter: "bandpass", q: 6, to: 1 })
+  draw(knife, w = 0) {
+    if (knife) return this.sample("kn_draw", 0.45, 0.1, 1, 0.03) || this.tone(4000, 0.18, 0.12, { filter: "bandpass", q: 1.5, to: 1.8 })
+    if (w < 2) this.sample("rl_ak_bolt", 0.28, 0.1, 1.05, 0.03, 0.12)
+    else this.sample("rl_p_slide", 0.32, 0.1, 1, 0.03, 0.1)
   },
   jump() {
     this.tone(260, 0.12, 0.12, { filter: "bandpass", q: 1.2, to: 1.6 })
   },
   land(g = 0.4) {
-    if (!this.sample("step", g * 1.3, 0, 0.8, 0.1)) this.tone(140, 0.14, g, { type: "sine", to: 0.5 })
+    // приземление: два шага почти одновременно, ниже тоном
+    if (this.sample("foot0", g * 1.2, -0.15, 0.82, 0.08)) this.sample("foot3", g, 0.15, 0.78, 0.08)
+    else this.tone(140, 0.14, g, { type: "sine", to: 0.5 })
     this.tone(400, 0.1, g * 0.4, { to: 0.4 })
   },
   pin() {
     this.sample("nade_pin", 0.5, 0.2, 1.6, 0) || this.tone(3200, 0.05, 0.2, { filter: "bandpass", q: 6, to: 1 })
   },
   throwNade(gain = 0.6, pan = 0) {
-    this.sample("knife", gain * 0.7, pan, 0.75, 0.05)
+    this.sample("kn_slash", gain * 0.6, pan, 0.75, 0.05)
   },
   bounce(gain = 0.5, pan = 0) {
     this.sample("nade_bounce", gain, pan, 0.85 + Math.random() * 0.3, 0.15) || this.tone(2600, 0.09, gain * 0.5, { pan, filter: "bandpass", q: 9, to: 1 })
