@@ -748,8 +748,9 @@ function toggleShop(force) {
     refreshShop()
   }
 }
-$("shopBtn").onclick = () => toggleShop()
-$("shopClose").onclick = () => toggleShop(false)
+// по касанию: на iPhone «клик» в бою не доходит
+press($("shopBtn"), () => toggleShop())
+press($("shopClose"), () => toggleShop(false))
 // цены, деньги, что уже есть, что запрещено режимом
 function refreshShop() {
   const m = state?.players[myId]
@@ -1867,7 +1868,7 @@ window.addEventListener("blur", resetInput)
 {
   const calm = (e) => {
     // редактор кнопок и панели должны получать обычные касания (ползунки, «Готово»)
-    if (!inGame || document.body.classList.contains("hud-editing") || e.target.closest?.("#hudEdit, #wait, dialog, #board, #installHelp, .gear, #quit, #roomChip, #scorebar, input, select, label")) return
+    if (!inGame || document.body.classList.contains("hud-editing") || e.target.closest?.("#hudEdit, #wait, dialog, #board, #installHelp, #shop, .gear, #quit, #roomChip, #scorebar, input, select, label")) return
     if (e.cancelable) e.preventDefault()
   }
   for (const t of ["touchstart", "touchmove", "touchend", "gesturestart", "gesturechange"]) document.addEventListener(t, calm, { passive: false })

@@ -1,5 +1,5 @@
 // Офлайн-кэш PWA. При изменении файлов игры увеличивай VERSION.
-const VERSION = "sirocco-48fb068e57"
+const VERSION = "sirocco-1d80c24402"
 const FILES = [
   "./",
   "180.png",
