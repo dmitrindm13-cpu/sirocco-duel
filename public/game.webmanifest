@@ -1,0 +1,19 @@
+{
+  "name": "Sirocco • Дуэль",
+  "short_name": "Sirocco",
+  "description": "Дуэль 1 на 1 для двоих на телефонах в одной Wi-Fi сети",
+  "lang": "ru",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "landscape",
+  "theme_color": "#0b1118",
+  "background_color": "#0b1118",
+  "icons": [
+    { "src": "192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

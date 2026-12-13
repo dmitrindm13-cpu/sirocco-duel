@@ -1,0 +1,144 @@
+// Реалистичное оружие: 3D-модели Sketchfab (CC-BY, авторы в assets/CREDITS.txt).
+// Модели приводятся к общему виду: длина вдоль X, дуло в −X, верх +Y.
+// Скины (Neon Storm, Red Dragon, Arctic, Golden Onyx, Toxic) — узоры в шейдере.
+import * as T from "./three.js"
+import { gltf } from "./city.js"
+
+const PI = Math.PI
+const SPEC = {
+  ak: { len: 0.88, rot: [0, 0, 0] },
+  awp: { len: 1.2, rot: [0, -PI / 2, 0] },
+  m9: { len: 0.31, rot: [0, -PI / 2, 0] },
+  butterfly: { len: 0.3, quat: [0.10751, 0.65095, -0.61379, -0.43355] },
+  deagle: { len: 0.27, rot: [0, -PI / 2, 0] },
+}
+// Точки в координатах модели (метры): рукоять, цевьё, дуло, магазин, окно выброса
+export const REAL_META = {
+  0: { grip: [0.203, -0.026, 0], fore: [-0.074, 0.038, 0], muzzle: [-0.445, 0.058, 0], mag: [0.03, -0.03, 0], eject: [0.08, 0.054, 0], len: 0.88 },
+  1: { grip: [0.31, -0.062, 0], fore: [-0.127, -0.03, 0], muzzle: [-0.61, 0.03, 0], mag: [0.16, -0.08, 0], eject: [0.23, 0.039, 0], len: 1.2 },
+  2: { grip: [0.085, -0.003, 0], knife: true, tip: [-0.153, 0, 0], len: 0.31 },
+  3: { grip: [0.075, 0, 0], knife: true, tip: [-0.15, 0, 0], len: 0.3 },
+  4: { grip: [0.068, -0.035, 0], fore: [0.062, -0.045, 0], muzzle: [-0.137, 0.06, 0], mag: [0.068, -0.07, 0], eject: [0.041, 0.049, 0], pistol: true, len: 0.27 },
+}
+const FILE = { 0: "ak", 1: "awp", 2: "m9", 3: "butterfly", 4: "deagle" }
+// отделка дополнительных пистолетов на базе одной модели
+const PISTOL = [null, { tint: 0x2a2c30, scale: 0.86 }, { tint: 0x8a7a5a, scale: 1.05 }, { tint: 0x1b1d20, scale: 0.92 }, { tint: 0xc0c4c8, scale: 0.97 }, { tint: 0x5a4030, scale: 1.0 }, { tint: 0x30343a, scale: 0.9 }]
+
+const templates = {}
+export const realReady = () => Object.keys(templates).length === 5
+
+export async function loadWeapons() {
+  await Promise.all(
+    Object.entries(SPEC).map(async ([name, s]) => {
+      const g = await gltf.loadAsync("assets/weapons/" + name + ".glb")
+      const inner = g.scene,
+        root = new T.Group()
+      root.add(inner)
+      if (s.quat) inner.quaternion.fromArray(s.quat)
+      else inner.rotation.set(...s.rot)
+      root.updateMatrixWorld(true)
+      let b = new T.Box3().setFromObject(root)
+      const k = s.len / b.getSize(new T.Vector3()).x
+      root.scale.setScalar(k)
+      root.updateMatrixWorld(true)
+      b = new T.Box3().setFromObject(root)
+      const c = b.getCenter(new T.Vector3())
+      root.position.sub(c)
+      // лишние детали (патрон рядом с пистолетом и т.п.)
+      const drop = []
+      inner.traverse((o) => o.isMesh && /cartridge|bullet/i.test(o.material?.name || "") && drop.push(o))
+      drop.forEach((o) => o.parent.remove(o))
+      const wrap = new T.Group()
+      wrap.add(root)
+      wrap.updateMatrixWorld(true)
+      const inv = new T.Matrix4().copy(wrap.matrixWorld).invert()
+      wrap.traverse((o) => {
+        if (o.isMesh) {
+          o.userData.keep = true // геометрия общая — не удалять
+          o.userData.local = new T.Matrix4().multiplyMatrices(inv, o.matrixWorld).toArray() // меш → метры оружия
+          o.castShadow = true
+        }
+      })
+      templates[name] = wrap
+    }),
+  )
+}
+
+const SKIN_GLSL = `
+uniform mat4 uLocal;uniform float uSkin;varying vec3 vWP;
+`
+const SKIN_FRAG = `
+float h3s(vec3 p){p=fract(p*.3183+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
+float n3s(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);
+return mix(mix(mix(h3s(i),h3s(i+vec3(1,0,0)),f.x),mix(h3s(i+vec3(0,1,0)),h3s(i+vec3(1,1,0)),f.x),f.y),
+mix(mix(h3s(i+vec3(0,0,1)),h3s(i+vec3(1,0,1)),f.x),mix(h3s(i+vec3(0,1,1)),h3s(i+vec3(1,1,1)),f.x),f.y),f.z);}
+float fbs(vec3 p){return n3s(p)*.55+n3s(p*2.1)*.3+n3s(p*4.3)*.15;}
+float ridge(vec3 p,float w){float n=fbs(p);return 1.-smoothstep(0.,w,abs(n-.5));}
+`
+
+function skinMaterial(m, skin, local, tint) {
+  const mat = m.clone()
+  mat.envMapIntensity = 1.2
+  if (tint) mat.color = new T.Color(tint)
+  if (!skin || /lens|glass/i.test(m.name)) return mat
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uLocal = { value: local }
+    sh.uniforms.uSkin = { value: skin }
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>", "#include <common>\n" + SKIN_GLSL)
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvWP=(uLocal*vec4(position,1.)).xyz;")
+    sh.fragmentShader = sh.fragmentShader
+      .replace("#include <common>", "#include <common>\n" + SKIN_GLSL + SKIN_FRAG)
+      .replace(
+        "#include <color_fragment>",
+        `#include <color_fragment>
+vec3 P=vWP*1.;float lum=dot(diffuseColor.rgb,vec3(.3,.59,.11));
+vec3 skinEm=vec3(0.);
+if(uSkin<1.5){ // Neon Storm
+  diffuseColor.rgb=mix(vec3(.05,.03,.09),vec3(.12,.05,.22),fbs(P*9.))*(.6+lum*.8);
+  float r=ridge(P*5.,.018)+ridge(P*9.+3.1,.012)*.5;skinEm=mix(vec3(.75,.15,1.),vec3(.1,.85,1.),fbs(P*3.))*r*1.5;
+}else if(uSkin<2.5){ // Red Dragon
+  float sc=fbs(P*11.);diffuseColor.rgb=mix(vec3(.06,.02,.02),vec3(.6,.06,.04),smoothstep(.45,.62,sc))*(.5+lum);
+  skinEm=vec3(1.,.25,.05)*ridge(P*5.,.015)*.7;
+}else if(uSkin<3.5){ // Arctic
+  float a=fbs(P*8.),b=fbs(P*15.+7.);vec3 c=mix(vec3(.88,.93,1.),vec3(.45,.58,.75),step(.55,a));c=mix(c,vec3(.2,.27,.38),step(.66,b));
+  diffuseColor.rgb=c*(.55+lum*.9);
+}else if(uSkin<4.5){ // Golden Onyx
+  float r=ridge(P*5.,.022)+ridge(P*9.+2.,.015)*.6;diffuseColor.rgb=mix(vec3(.02,.02,.025)*(.6+lum),vec3(1.,.72,.25),clamp(r,0.,1.));
+  skinEm=vec3(1.,.6,.15)*r*.35;
+}else{ // Toxic
+  float s=step(.55,fract((P.x*1.2+P.y)*9.))*step(.35,fbs(P*5.));diffuseColor.rgb=mix(vec3(.04,.05,.03)*(.6+lum),vec3(.55,.95,.05),s);
+  skinEm=vec3(.5,1.,.05)*s*.45+vec3(.4,1.,0.)*ridge(P*7.,.012)*.5;
+}`,
+      )
+      .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance+=skinEm;")
+    if (skin === 4) {
+      sh.fragmentShader = sh.fragmentShader.replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor=max(metalnessFactor,.65);")
+    }
+  }
+  mat.customProgramCacheKey = () => "skin" + skin
+  return mat
+}
+
+// i — индекс оружия (0..10), s — скин (0..5)
+export function realItem(i, s) {
+  const base = i >= 5 ? 4 : i,
+    tpl = templates[FILE[base]],
+    obj = tpl.clone(true),
+    fin = i >= 5 ? PISTOL[i - 4] : null
+  obj.traverse((o) => {
+    if (o.isMesh) {
+      const local = new T.Matrix4().fromArray(o.userData.local)
+      o.material = Array.isArray(o.material)
+        ? o.material.map((m) => skinMaterial(m, i >= 5 ? 0 : s, local, fin?.tint))
+        : skinMaterial(o.material, i >= 5 ? 0 : s, local, fin?.tint)
+      o.castShadow = true
+    }
+  })
+  if (fin) obj.scale.setScalar(fin.scale)
+  const m = { ...REAL_META[base] }
+  if (fin) for (const k of ["grip", "fore", "muzzle", "mag", "eject"]) if (m[k]) m[k] = m[k].map((v) => v * fin.scale)
+  obj.userData.meta = m
+  obj.userData.real = true
+  return obj
+}

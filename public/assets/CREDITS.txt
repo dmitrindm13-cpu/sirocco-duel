@@ -1,0 +1,27 @@
+Ассеты, использованные в игре (все — CC0, общественное достояние)
+
+Poly Haven (https://polyhaven.com), CC0 1.0:
+  HDRI: kloofendal_48d_partly_cloudy_puresky (Greg Zaal, Jarod Guest)
+  Текстуры: painted_plaster_wall, white_stucco_02, rustic_stone_wall,
+    cobblestone_pavement, blue_painted_planks, brown_planks_09,
+    clay_roof_tiles_02, rusty_metal_02, plastered_stone_wall
+  Модели: wooden_crate_01, barrel_03, potted_plant_04, planter_pot_clay,
+    ceramic_vase_01, ceramic_vase_02, painted_wooden_bench,
+    outdoor_table_chair_set_01, street_lamp_02
+  Оптимизация: gltf-transform (meshopt, WebP), упрощение сеток.
+
+Quaternius — Universal Animation Library (https://quaternius.com), CC0 1.0:
+  Модель бойца-манекена и анимации (ходьба, бег, присед, прыжок, прицел,
+  перезарядка, попадания, смерть). Экипировка добавлена кодом игры.
+
+Шрифт Russo One — SIL Open Font License 1.1 (fonts/OFL.txt).
+three.js — MIT (THREE-LICENSE.txt). PeerJS — MIT (lib/PEERJS-LICENSE.txt).
+Звуки — см. audio/CREDITS.txt.
+
+Оружие — Sketchfab, лицензия CC Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Модели сжаты (WebP-текстуры, meshopt), выровнены и получили процедурные скины.
+  AK-47 (Assault rifle) — so_O — https://sketchfab.com/3d-models/46a36e92379341d495fdcd7750a7ebc3
+  AWM Sniper Rifle — ParaBellis69 — https://sketchfab.com/3d-models/b7d187569cfd4a8fbb9fe10e76737dd8
+  Desert Eagle — ELIZION — https://sketchfab.com/3d-models/cabde59f5cf24effaf80536e35d04e95
+  Butterfly Knife NOX Balisong — frobin — https://sketchfab.com/3d-models/e2b7ed11b1b443c69bb6b3d7ce9aeed8
+  M9 Bayonet knife — michaelkarel — https://sketchfab.com/3d-models/eb61a59f65e449d2a2eabbaef76a4a43

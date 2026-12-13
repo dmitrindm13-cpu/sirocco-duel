@@ -1,0 +1,25 @@
+Gunshots by kurt, CC0 1.0
+https://opengameart.org/content/gunshots
+Source files 22 Pistol.wav, 22 Magnum.wav, Black Powder.wav.
+Metal footsteps on concrete by Thimras, CC0 1.0
+https://opengameart.org/content/metal-footsteps-on-concrete
+Source file metal_steps.ogg.
+License https://creativecommons.org/publicdomain/zero/1.0/
+Edited excerpts, mono, normalized with fades. Playback pitch varies in game.
+These are game effects, not model-specific recordings.
+
+Добавлено в версии 3:
+The Free Firearm Sound Library — OpenGameArt, CC0.
+  https://opengameart.org/content/the-free-firearm-sound-library
+  gun_ak* — AK-47, gun_awp* — винтовка Мосина, gun_heavy* — Colt 1911,
+  gun_pistol* — Walther PPQ, gun_silent* — Ruger Mark III (.22),
+  gun_revolver* — Smith & Wesson 642, gun_smg* — ППШ.
+Gun Reload Sounds — OpenGameArt, CC0. https://opengameart.org/content/gun-reload-sounds
+  reload_rifle.m4a, reload_pistol.m4a.
+Swishes Sound Pack — OpenGameArt, CC0. https://opengameart.org/content/swishes-sound-pack
+  knife*.m4a.
+Обработка: вырезан одиночный выстрел, нормализация громкости, AAC моно 44.1 кГц.
+25 CC0 bang / firework SFX — OpenGameArt, CC0. https://opengameart.org/content/25-cc0-bang-firework-sfx
+  nade_flash* (слеповая), nade_pop и nade_hiss (дымовая).
+Metal impact sounds — OpenGameArt, CC0. https://opengameart.org/content/metal-impact-sounds
+  nade_bounce (отскок гранаты), nade_pin (чека).

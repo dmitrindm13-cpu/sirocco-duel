@@ -1,0 +1,4 @@
+GLB
+*.jpg
+__pycache__
+.venv

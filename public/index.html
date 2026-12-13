@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#0b1118" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Sirocco" />
+    <link rel="manifest" href="game.webmanifest" />
+    <link rel="icon" href="192.png" />
+    <link rel="apple-touch-icon" href="180.png" />
+    <title>SIROCCO • Дуэль</title>
+    <link rel="stylesheet" href="style.css" />
+    <script src="lib/peerjs.min.js" defer></script>
+  </head>
+  <body>
+    <canvas id="world"></canvas>
+
+    <div id="loader">
+      <b class="logo"><i>///</i> SIROCCO</b>
+      <div class="bar"><div id="loadBar"></div></div>
+      <small id="loadText">Загрузка…</small>
+    </div>
+
+    <main id="home" hidden>
+      <header>
+        <b class="logo"><i>///</i> SIROCCO</b>
+        <small>КАРТА 01 &nbsp;/&nbsp; СТАРЫЙ ПОРТ</small>
+        <button class="gear" aria-label="Настройки">⚙</button>
+      </header>
+      <section>
+        <div class="tag">ПРИВАТНЫЙ МАТЧ &nbsp;/&nbsp; 1 × 1 &nbsp;/&nbsp; ДО 5 ПОБЕД</div>
+        <h1>ДУЭЛЬ</h1>
+        <input id="name" placeholder="Твоё имя" maxlength="14" autocomplete="off" />
+        <div class="row teams">
+          <button id="tide" class="active"><span>◈</span> ПРИЛИВ</button>
+          <button id="ember"><span>▲</span> ИСКРА</button>
+        </div>
+        <div class="row cfg">
+          <select id="cfgMode" aria-label="Режим">
+            <option value="rounds">Раунды</option>
+            <option value="dm">Бой насмерть</option>
+          </select>
+          <select id="cfgArms" aria-label="Оружие">
+            <option value="all">Всё оружие</option>
+            <option value="knives">Только ножи</option>
+            <option value="snipers">Снайперы</option>
+            <option value="pistols">Пистолеты</option>
+          </select>
+          <select id="cfgWin" aria-label="До скольки">
+            <option value="3">до 3</option>
+            <option value="5" selected>до 5</option>
+            <option value="10">до 10</option>
+            <option value="15">до 15</option>
+            <option value="20">до 20</option>
+          </select>
+          <label class="chk"><input id="cfgNades" type="checkbox" checked />Гранаты</label>
+        </div>
+        <button id="create">Создать комнату <span>↗</span></button>
+        <form>
+          <input
+            id="code"
+            placeholder="Код комнаты"
+            inputmode="numeric"
+            maxlength="4"
+            pattern="[0-9]{4}"
+            autocomplete="off"
+            required
+          /><button>Войти</button>
+        </form>
+        <div id="error"></div>
+      </section>
+      <aside>
+        <div id="title"></div>
+        <div class="row" id="picks"></div>
+        <select aria-label="Пистолет" id="pistol"></select>
+        <div class="row" id="swatches"></div>
+      </aside>
+    </main>
+
+    <div id="game" hidden>
+      <div id="look"></div>
+      <canvas id="radar" width="160" height="190"></canvas>
+      <div id="scorebar">
+        <div class="team t0"><span class="nm" id="n0"></span><div class="pips" id="p0"></div></div>
+        <div id="round">РАУНД 1</div>
+        <div class="team t1"><div class="pips" id="p1"></div><span class="nm" id="n1"></span></div>
+      </div>
+      <div id="banner"><div id="bannerBig"></div><div id="bannerSmall"></div></div>
+      <div id="toast"></div>
+      <div id="aim"><i></i><i></i><i></i><i></i></div>
+      <div id="hitmark"></div>
+      <div id="dmgdir"></div>
+      <div id="labels"></div>
+      <div id="smokeFog"></div>
+      <div id="blind"></div>
+      <div id="wait" hidden>
+        <small>КОД КОМНАТЫ</small>
+        <div id="roomCode">----</div>
+        <p>Скажи этот код второму игроку.<br />Он вводит его и жмёт «Войти».</p>
+        <div class="row">
+          <button id="share">Поделиться</button><button id="copy">Скопировать ссылку</button>
+        </div>
+        <small class="hint">Пока ждёшь — можно побегать и пострелять</small>
+      </div>
+      <div id="net" hidden>Связь…</div>
+      <button class="gear" aria-label="Настройки">⚙</button><button id="quit">Выйти</button>
+      <div id="joy"><div></div></div>
+      <div id="hp"><b>✚</b><span id="hpNum">100</span><div class="hpbar"><div id="hpBar"></div></div></div>
+      <div id="ammo"><span id="ammoNum">24</span><small id="ammoMax">/ ∞</small><div id="gunName">AK</div></div>
+      <button id="shoot" aria-label="Огонь"><svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="11" fill="none" stroke="currentColor" stroke-width="3"/><circle cx="20" cy="20" r="3.5" fill="currentColor"/><path d="M20 3v8M20 29v8M3 20h8M29 20h8" stroke="currentColor" stroke-width="3"/></svg></button>
+      <button id="zoom" aria-label="Прицел">⊕</button>
+      <button id="refill" aria-label="Перезарядка">↻</button>
+      <button id="jump" aria-label="Прыжок"><svg viewBox="0 0 40 40"><path d="M20 8l-10 12h6v10h8V20h6z" fill="currentColor"/></svg></button>
+      <button id="leanL" aria-label="Выглянуть влево"><svg viewBox="0 0 40 40"><path d="M24 9 12 20l12 11" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <button id="leanR" aria-label="Выглянуть вправо"><svg viewBox="0 0 40 40"><path d="M16 9l12 11-12 11" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <button id="crouch" aria-label="Присесть"><svg viewBox="0 0 40 40"><path d="M20 32l10-12h-6V10h-8v10h-6z" fill="currentColor"/></svg></button>
+      <div id="inventory"></div>
+      <div id="fpsMeter" hidden></div>
+    </div>
+
+    <dialog>
+      <h2>Настройки</h2>
+      <label>Графика<select id="quality">
+          <option>Эконом</option>
+          <option selected>Баланс</option>
+          <option>Высокая</option>
+        </select></label>
+      <label>Частота кадров<select id="fps">
+          <option>30</option>
+          <option selected>60</option>
+          <option>120</option>
+        </select></label>
+      <label>Чувствительность<input id="sens" type="range" min="1" max="15" value="6" /></label>
+      <label>Угол обзора<input id="fov" type="range" min="55" max="90" value="72" /></label>
+      <label>Громкость<input id="vol" type="range" value="70" /></label>
+      <label>Размер кнопок<input id="size" type="range" min="70" max="130" value="100" /></label>
+      <label>Цвет прицела<input id="color" type="color" value="#aaff3c" /></label>
+      <label>Кровь<select id="blood">
+          <option>Вкл</option>
+          <option>Выкл</option>
+        </select></label>
+      <label>Счётчик FPS<select id="showfps">
+          <option>Выкл</option>
+          <option>Вкл</option>
+        </select></label>
+      <button id="editHud" type="button">Настроить кнопки</button>
+      <p class="credits">Модели, текстуры и звуки: Poly Haven, Quaternius, Sketchfab (so_O, ParaBellis69, ELIZION, frobin, michaelkarel — CC BY 4.0), OpenGameArt. <a href="assets/CREDITS.txt" target="_blank">Подробно</a></p>
+      <button id="done">Готово</button>
+    </dialog>
+    <div id="hudEdit" hidden>
+      <div class="bar">
+        <span id="hudSel">Нажми на кнопку и перетащи</span>
+        <label class="sz">Размер <input id="hudSize" type="range" min="50" max="180" value="100" /></label>
+        <button id="hudReset" type="button">Сброс</button>
+        <button id="hudDone" type="button">Готово</button>
+      </div>
+    </div>
+    <div id="rotate"><div>⟳</div>Поверни телефон горизонтально</div>
+    <script type="module" src="game.js"></script>
+  </body>
+</html>

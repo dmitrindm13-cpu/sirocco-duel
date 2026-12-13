@@ -1,0 +1,31 @@
+<meta charset="utf-8" />
+<body>
+  GLB export
+  <script type="module">
+    import { GLTFExporter } from "./exporter.js"
+    import { item, agent, texture, glove } from "./models.js"
+    import { Group } from "./three.js"
+    window.build = async (i, s) => {
+      let obj =
+        i >= 8
+          ? item(i - 3, 0)
+          : i < 5
+            ? item(i, s)
+            : i === 5
+              ? glove(new Group(), s, 0, 0, 0, 0.14)
+              : agent(i - 6, s)
+      if (i < 6 || i >= 8)
+        while (!texture(i >= 8 ? 6 : i).image)
+          await new Promise((r) => setTimeout(r, 25))
+      let data = await new GLTFExporter().parseAsync(obj, {
+        binary: true,
+        maxTextureSize: 2048,
+      })
+      let r = new FileReader()
+      return new Promise((done) => {
+        r.onload = () => done(r.result.split(",")[1])
+        r.readAsDataURL(new Blob([data]))
+      })
+    }
+  </script>
+</body>
