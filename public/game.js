@@ -437,14 +437,22 @@ function hudSave(id, patch) {
     $(drag.id).classList.add("sel")
   })
   $("hudEdit").addEventListener("pointerup", () => (drag = null))
-  $("hudSize").addEventListener("input", () => {
-    if (!hudSel) return
+  const resize = () => {
+    if (!hudSel) {
+      $("hudSel").textContent = "Сначала нажми на кнопку, потом меняй размер"
+      return
+    }
     hudSave(hudSel, { s: $("hudSize").value / 100 })
     $(hudSel).classList.add("sel")
-  })
+  }
+  $("hudSize").addEventListener("input", resize)
+  $("hudSize").addEventListener("change", resize)
   $("hudReset").onclick = () => {
     localStorage.removeItem("hudLayout")
     applyLayout()
+    document.querySelectorAll(".editable.sel").forEach((x) => x.classList.remove("sel"))
+    hudSel = null
+    $("hudSel").textContent = "Кнопки на местах по умолчанию"
   }
   $("hudDone").onclick = () => {
     $("hudEdit").hidden = true
@@ -825,6 +833,47 @@ $("installCopy").onclick = async () => {
 installUI()
 // пришли из Telegram по кнопке «Установить» — сразу показываем, как поставить
 if (new URLSearchParams(location.search).has("install") && !standalone() && !window.Telegram?.WebApp?.initData) setTimeout(() => (installEvt ? $("install").click() : installHelp()), 1200)
+// в Telegram сохраняем настройки ещё и в его облаке — его браузер иногда стирает локальные данные
+tgReady.then((tg) => {
+  const cs = tg?.CloudStorage
+  if (!cs || !tg.isVersionAtLeast?.("6.9")) return
+  const keys = () => Object.keys(localStorage).filter((k) => /^[A-Za-z0-9_-]{1,64}$/.test(k) && k !== "siroccoPid")
+  const sync = () => {
+    const snap = {}
+    for (const k of keys()) snap[k] = localStorage[k]
+    setInterval(() => {
+      for (const k of keys()) {
+        const v = localStorage[k]
+        if (snap[k] !== v && v.length <= 4000) {
+          snap[k] = v
+          try {
+            cs.setItem(k, v)
+          } catch {}
+        }
+      }
+    }, 3000)
+  }
+  try {
+    cs.getKeys((err, list) => {
+      if (err || !list?.length) return sync()
+      cs.getItems(list, (e2, vals) => {
+        let changed = false
+        for (const k of list)
+          if (vals?.[k] != null && localStorage[k] == null) {
+            localStorage[k] = vals[k]
+            changed = true
+          }
+        if (changed) {
+          for (const e of dialog.querySelectorAll("input,select")) if (localStorage[e.id] != null) e.value = localStorage[e.id]
+          applyLayout()
+          settings()
+          pickGloves()
+        }
+        sync()
+      })
+    })
+  } catch {}
+})
 tgReady.then((tg) => {
   if (tg) {
     installUI()
@@ -1608,7 +1657,8 @@ function resetInput() {
 window.addEventListener("blur", resetInput)
 {
   const calm = (e) => {
-    if (!inGame || e.target.closest?.("#wait, dialog, #board, #installHelp, .gear, #quit, #roomChip, #scorebar")) return
+    // редактор кнопок и панели должны получать обычные касания (ползунки, «Готово»)
+    if (!inGame || document.body.classList.contains("hud-editing") || e.target.closest?.("#hudEdit, #wait, dialog, #board, #installHelp, .gear, #quit, #roomChip, #scorebar, input, select, label")) return
     if (e.cancelable) e.preventDefault()
   }
   for (const t of ["touchstart", "touchmove", "touchend", "gesturestart", "gesturechange"]) document.addEventListener(t, calm, { passive: false })
