@@ -91,6 +91,14 @@ void main(){
       depthWrite: false,
     })
   }
+  // сглаживание: 4× на «Высокой», 2× на «Балансе»
+  setSamples(n) {
+    const max = this.r.capabilities.isWebGL2 ? this.r.getContext().getParameter(this.r.getContext().MAX_SAMPLES) || 0 : 0
+    n = Math.min(n, max)
+    if (this.main.samples === n) return
+    this.main.samples = n
+    this.main.dispose()
+  }
   setSize(w, h) {
     this.w = w
     this.h = h

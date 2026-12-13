@@ -155,6 +155,13 @@ let skin = Number(localStorage.skin ?? 1),
 const me = { x: 0, z: 19, y: 0, vy: 0, vx: 0, vz: 0, crouch: false, eye: EYE, air: false, lean: 0 },
   snaps = [],
   look = { yaw: 0, pitch: 0, dyaw: 0, dpitch: 0 }
+let Q = 1,
+  FPS = 60,
+  FOV = 72,
+  frameNo = 0,
+  lastGap = -1,
+  lastFog = -1,
+  lastBlind = -1
 let clockOff = null,
   killSeen = null,
   cfg = normConfig()
@@ -205,7 +212,12 @@ $("cfgNades").addEventListener("change", () => (localStorage.cfgNades = $("cfgNa
 
 function settings() {
   const q = quality()
-  renderer.setPixelRatio(Math.min(devicePixelRatio, [0.8, 1.35, 2][q]))
+  // разрешение: на экранах Retina не рисуем в полные 2×, это тяжело для видеокарты
+  renderer.setPixelRatio(Math.min(devicePixelRatio, [0.75, 1.1, 1.6][q]))
+  post.setSamples([0, 2, 4][q])
+  Q = q
+  FPS = val("fps")
+  FOV = val("fov")
   layout()
   renderer.setSize(W(), H(), false)
   const enabled = q !== 0
@@ -213,7 +225,7 @@ function settings() {
     renderer.shadowMap.enabled = enabled
     world.traverse((o) => o.material && (o.material.needsUpdate = true))
   }
-  renderer.shadowMap.autoUpdate = q === 2
+  renderer.shadowMap.autoUpdate = false // тени города статичны; на «Высокой» обновляем 20 раз в секунду
   renderer.shadowMap.needsUpdate = true
   city.sun.shadow.mapSize.set(q === 2 ? 2048 : 1536, q === 2 ? 2048 : 1536)
   if (city.sun.shadow.map) {
@@ -1309,7 +1321,9 @@ const tmp = V(),
   proj = V()
 function frame(t) {
   requestAnimationFrame(frame)
-  if (t - last < 1000 / val("fps") - 1.5) return
+  if (t - last < 1000 / FPS - 1.5) return
+  frameNo++
+  if (Q === 2 && frameNo % 3 === 0) renderer.shadowMap.needsUpdate = true
   const dt = Math.min(0.05, (t - last) / 1000 || 0.016),
     time = t / 1000
   last = t
@@ -1322,7 +1336,7 @@ function frame(t) {
   city.update(time, dt)
   hero.visible = !inGame
   vm.group.visible = inGame
-  let fov = val("fov"),
+  let fov = FOV,
     scope = 0
   if (!inGame || !state) {
     // камера меню медленно плывёт над площадью
@@ -1477,7 +1491,11 @@ function frame(t) {
     look.dpitch *= 0.5
     // прицел
     const spread = 6 + (moving ? 6 : 0) + camKick * 10 + (zoom ? -3 : 0)
-    document.body.style.setProperty("--gap", spread + "px")
+    const gap = Math.round(spread)
+    if (gap !== lastGap) {
+      lastGap = gap
+      document.body.style.setProperty("--gap", gap + "px")
+    }
     $("aim").classList.toggle("hidden", scope > 0 || !alive)
     drawRadar(mine)
   }
@@ -1495,10 +1513,18 @@ function frame(t) {
     const d = Math.hypot(cam.position.x - c.x, cam.position.z - c.z)
     fog = Math.max(fog, c.fade * Math.min(1, Math.max(0, (c.radius * 0.95 - d) / 1.2)) * (cam.position.y < 3.2 ? 1 : 0))
   }
-  $("smokeFog").style.opacity = fog.toFixed(3)
+  const fogR = Math.round(fog * 50) / 50
+  if (fogR !== lastFog) {
+    lastFog = fogR
+    $("smokeFog").style.opacity = fogR
+  }
   blindT = Math.max(0, blindT - dt)
   const bl = blindDur ? Math.min(1, (blindT / blindDur) * 1.6) * Math.min(1, blindAmt * 1.4) : 0
-  $("blind").style.opacity = bl.toFixed(3)
+  const blR = Math.round(bl * 50) / 50
+  if (blR !== lastBlind) {
+    lastBlind = blR
+    $("blind").style.opacity = blR
+  }
   // всплывающие подписи
   for (let i = labels.length - 1; i >= 0; i--) {
     const l = labels[i]
@@ -1543,6 +1569,17 @@ function frame(t) {
 }
 await step("Почти готово…", 95)
 renderer.compile(world, cam)
+// заранее собираем шейдеры оружия и скинов, чтобы не было фризов при первом выстреле
+setTimeout(async () => {
+  const tmp = new T.Group()
+  for (let i = 0; i < 5; i++) tmp.add(item(i, skin))
+  tmp.position.set(0, -50, 0)
+  world.add(tmp)
+  try {
+    await (renderer.compileAsync ? renderer.compileAsync(world, cam) : renderer.compile(world, cam))
+  } catch {}
+  world.remove(tmp)
+}, 1500)
 requestAnimationFrame(frame)
 $("home").hidden = false
 $("loader").classList.add("out")
