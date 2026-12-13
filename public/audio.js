@@ -26,7 +26,9 @@ const VARIANTS = { foot: 6, kn_slash: 3, bf_flip: 4, bf_lock: 3 }
 // длинные стволы (винтовки, ПП, снайперки, ружьё, пулемёт) — у них затвор, а не затвор-рама пистолета
 const LONG = new Set([0, 1, 11, 12, 13, 14, 15, 16, 17])
 // у каждого ствола одна запись — звук не «скачет» от выстрела к выстрелу
-const GUNS = ["gun_ak", "gun_awp", "gun_deagle", "gun_heavy", "gun_pistol", "gun_silent", "gun_revolver", "gun_smg"]
+const GUNS = ["gun_ak", "gun_awp", "gun_deagle", "gun_glock", "gun_p250", "gun_silent", "gun_fiveseven", "gun_revolver", "gun_cz75", "gun_m4", "gun_mp5", "gun_p90", "gun_uzi", "gun_shotgun", "gun_scout", "gun_m249"]
+// [запись, громкость, доля эха] по номеру ствола: у каждого — своя настоящая запись (см. audio/CREDITS.txt)
+const SHOT = [["ak", 1.05, 0.7], ["awp", 1.15, 1.1], null, null, ["deagle", 1.05, 0.7], ["glock", 1.05, 0.7], ["p250", 1.4, 0.75], ["silent", 0.7, 0.7], ["fiveseven", 1.05, 0.8], ["revolver", 1.05, 0.7], ["cz75", 1.05, 0.7], ["m4", 1.05, 0.7], ["mp5", 1.3, 0.7], ["p90", 1.05, 0.7], ["uzi", 1.0, 0.7], ["shotgun", 1.05, 0.75], ["scout", 1.1, 0.9], ["m249", 1.1, 0.75]]
 export const sound = {
   get ready() {
     return !!ctx
@@ -54,7 +56,7 @@ export const sound = {
       const list = []
       for (const [k, n] of Object.entries(VARIANTS)) for (let i = 0; i < n; i++) list.push([k + i, "m4a"])
       for (const n of GUNS) list.push([n, "m4a"])
-      for (const n of ["rl_ak_out", "rl_ak_in", "rl_ak_bolt", "rl_awp_back", "rl_awp_fwd", "rl_p_out", "rl_p_in", "rl_p_slide", "kn_draw", "kn_hit", "nade_flash0", "nade_flash1", "nade_pop", "nade_hiss", "nade_bounce", "nade_pin"]) list.push([n, "m4a"])
+      for (const n of ["rl_ak_out", "rl_ak_in", "rl_ak_bolt", "rl_awp_back", "rl_awp_fwd", "rl_p_out", "rl_p_in", "rl_p_slide", "rl_pump", "kn_draw", "kn_hit", "nade_flash0", "nade_flash1", "nade_pop", "nade_hiss", "nade_bounce", "nade_pin"]) list.push([n, "m4a"])
       for (const [name, ext] of list) {
           fetch("audio/" + name + "." + ext)
             .then((r) => r.arrayBuffer())
@@ -140,19 +142,20 @@ export const sound = {
     if (!ctx) return
     const wet = 0.16 + Math.min(0.6, dist * 0.02)
     if (i === 2 || i === 3) return this.knife(gain, pan)
-    // настоящие записи (Freesound, CC0): AK-47, снайперская M2010, Desert Eagle, 9 мм, .357, P226 с глушителем
-    // [запись, высота тона]: пока у нового ствола нет своей записи — ближайшая настоящая
-    const [nm, rr] = [["ak", 1], ["awp", 1], ["", 1], ["", 1], ["deagle", 1], ["pistol", 1.06], ["heavy", 1], ["silent", 1], ["pistol", 0.97], ["revolver", 1], ["smg", 1.08], ["ak", 1.1], ["smg", 1.04], ["smg", 1.14], ["smg", 0.95], ["heavy", 0.72], ["awp", 1.16], ["ak", 0.9]][i] || ["ak", 1],
-      real = "gun_" + nm
-    if (!this.sample(real, gain * (i === 7 ? 0.7 : i === 1 ? 1.15 : 1.05), pan, rr, wet * (i === 1 ? 1.1 : 0.7), 0, 0.012)) this.tone(1050, 0.3, gain, { pan, wet })
+    // настоящие записи (Freesound, CC0), у каждого ствола своя, без подмены высоты тона
+    const [nm, k, w] = SHOT[i] || SHOT[0]
+    if (!this.sample("gun_" + nm, gain * k, pan, 1, wet * w, 0, 0.012)) this.tone(1050, 0.3, gain, { pan, wet })
     // AWP и Scout: после выстрела слышно затвор; Remington — помпа
     if (i === 1 || i === 16) {
       const f = i === 16 ? 0.82 : 1
       this.sample("rl_awp_back", gain * 0.55, pan, 1, 0.04, 0.42 * f)
       this.sample("rl_awp_fwd", gain * 0.55, pan, 1, 0.04, 0.7 * f)
     } else if (i === 15) {
-      this.sample("rl_awp_back", gain * 0.5, pan, 1.25, 0.04, 0.32)
-      this.sample("rl_awp_fwd", gain * 0.5, pan, 1.25, 0.04, 0.5)
+      // настоящая помпа Remington 870 после выстрела
+      if (!this.sample("rl_pump", gain * 0.6, pan, 1, 0.04, 0.3)) {
+        this.sample("rl_awp_back", gain * 0.5, pan, 1.25, 0.04, 0.32)
+        this.sample("rl_awp_fwd", gain * 0.5, pan, 1.25, 0.04, 0.5)
+      }
     }
   },
   knife(gain, pan = 0) {
@@ -185,8 +188,7 @@ export const sound = {
     if (i === 15) {
       // ружьё: патроны по одному в трубчатый магазин, в конце — помпа
       for (let k = 0; k < 5; k++) this.sample("rl_ak_in", g * 0.7, p, 1.5, 0.04, dur * (0.12 + k * 0.14))
-      this.sample("rl_awp_back", g, p, 1.25, 0.04, dur * 0.84)
-      this.sample("rl_awp_fwd", g, p, 1.25, 0.04, dur * 0.9)
+      this.sample("rl_pump", g, p, 1, 0.04, dur * 0.82)
     } else if (LONG.has(i) && i !== 1 && i !== 16) {
       const r = i === 17 ? 0.85 : i === 0 ? 1 : 1.08
       this.sample("rl_ak_out", g, p, r, 0.04, dur * 0.1)

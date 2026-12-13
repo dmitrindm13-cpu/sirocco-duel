@@ -1,5 +1,5 @@
 // Офлайн-кэш PWA. При изменении файлов игры увеличивай VERSION.
-const VERSION = "sirocco-b4b0503daf"
+const VERSION = "sirocco-9cb288c59d"
 const FILES = [
   "./",
   "180.png",
@@ -91,12 +91,20 @@ const FILES = [
   "audio/foot5.m4a",
   "audio/gun_ak.m4a",
   "audio/gun_awp.m4a",
+  "audio/gun_cz75.m4a",
   "audio/gun_deagle.m4a",
-  "audio/gun_heavy.m4a",
-  "audio/gun_pistol.m4a",
+  "audio/gun_fiveseven.m4a",
+  "audio/gun_glock.m4a",
+  "audio/gun_m249.m4a",
+  "audio/gun_m4.m4a",
+  "audio/gun_mp5.m4a",
+  "audio/gun_p250.m4a",
+  "audio/gun_p90.m4a",
   "audio/gun_revolver.m4a",
+  "audio/gun_scout.m4a",
+  "audio/gun_shotgun.m4a",
   "audio/gun_silent.m4a",
-  "audio/gun_smg.m4a",
+  "audio/gun_uzi.m4a",
   "audio/kn_draw.m4a",
   "audio/kn_hit.m4a",
   "audio/kn_slash0.m4a",
@@ -116,6 +124,7 @@ const FILES = [
   "audio/rl_p_in.m4a",
   "audio/rl_p_out.m4a",
   "audio/rl_p_slide.m4a",
+  "audio/rl_pump.m4a",
   "character.js",
   "city.js",
   "effects.js",

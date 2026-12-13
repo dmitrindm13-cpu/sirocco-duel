@@ -1,14 +1,24 @@
 Звуки SIROCCO — только записи со свободной лицензией CC0 1.0 (общественное достояние).
 https://creativecommons.org/publicdomain/zero/1.0/
-Обработка: вырезан фрагмент, затухание, выравнивание громкости, AAC моно 44.1 кГц.
+Обработка: вырезан фрагмент, затухание, выравнивание громкости (мягкое ограничение пиков),
+у P250, Five-SeveN, UZI и M249 — подъём низких частот; AAC моно 44.1 кГц.
 
 Выстрелы (Freesound, CC0):
   gun_ak       — «An AK-47 being shot» (855842), serøutōnin--deprivəd
   gun_awp      — смесь трёх записей: «new Barrett» (721431), the_epic1357;
                  «FPS Sniper Shot Alt» (816113) и «Sniper Shot in Field 3 (M2010 ESR)» (855608), qubodup
   gun_deagle   — «Desert Eagle .50AE shot» (151071), vabadus
-  gun_heavy    — «Desert Eagle Gunshot» (330634), elliotlp
-  gun_pistol, gun_smg — «S&W M&P9 Shield: one round fired» (703342), AnthonyChan0
+  gun_glock    — «A Glock handgun being shot 3x» (855652), serøutōnin--deprivəd
+  gun_p250     — «SIG Sauer P226 Legion Exterior Close» (711549), areniporgen
+  gun_fiveseven — «FN Five-seveN last round shot» (151073), vabadus
+  gun_cz75     — «Beretta M9 Shot» (151065), vabadus
+  gun_m4       — «An M16 Assault Rifle being shot once with crackly tail» (881733), serøutōnin--deprivəd
+  gun_mp5      — «MP5 Submachine gun in doorway» (201667), Franki-01234 (холостые, съёмки фильма)
+  gun_p90      — «FN P90 (Full Auto)» (740896), areniporgen — последний выстрел очереди
+  gun_uzi      — «Vektor CP1» (712087), areniporgen — 9×19 мм (записи самого UZI под CC0 нет)
+  gun_shotgun  — «Remington 870» (702672), areniporgen
+  gun_scout    — «Blaser Tactical 2» (692209), areniporgen
+  gun_m249     — «IWI Negev NG-7» (725798), areniporgen — последний выстрел очереди
   gun_silent   — «SIG Sauer P226 (Suppressed)» (828790), areniporgen
   gun_revolver — «357 Magnum Revolver Gunshot» (683186), Shark_Anthony
 
@@ -17,6 +27,7 @@ https://creativecommons.org/publicdomain/zero/1.0/
   rl_ak_bolt   — «AK-47 assault rifle being cocked 3x» (675008), serøutōnin--deprivəd
   rl_awp_*     — «Bolt Action Rifle Reload» (508747), AugustSandberg
   rl_p_*       — «A generic 9mm pistol being reloaded once» (854499), serøutōnin--deprivəd
+  rl_pump      — «Remington 870 12 gauge shotgun pump racking cha chock» (755495), TotallyPhilip
 
 Ножи (Freesound, CC0):
   kn_draw      — «Knife Draw» (411741), neilsher
