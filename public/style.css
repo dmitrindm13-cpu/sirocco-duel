@@ -17,7 +17,7 @@
   --gold: #ffb627;
   --blue: #3fd3ff;
   --orange: #ff7a2e;
-  --panel: rgba(9, 16, 26, 0.62);
+  --panel: rgba(9, 16, 26, 0.72);
   --line: rgba(255, 255, 255, 0.18);
   --s: 1;
   --cross: #aaff3c;
@@ -78,8 +78,6 @@ select {
   height: clamp(36px, calc(7 * var(--vh, 1vh)), 54px);
   cursor: pointer;
   transition: transform 0.08s, filter 0.15s, background 0.15s;
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
 }
 button:active {
   transform: scale(0.96);
@@ -329,8 +327,6 @@ aside .row {
   gap: 8px;
   padding: 6px 12px;
   background: var(--panel);
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
 }
 #scorebar .t0 {
   border-radius: 10px 0 0 10px;
@@ -376,6 +372,7 @@ aside .row {
   display: grid;
   place-items: center;
   letter-spacing: 0.05em;
+  white-space: nowrap;
 }
 #banner {
   top: 20%;
@@ -454,9 +451,15 @@ aside .row {
 .aimbox {
   opacity: var(--co, 1);
 }
-#aim.outline,
-.aimbox.outline {
-  filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 0.6px #000);
+#aim.outline i,
+#aim.outline .dot,
+.aimbox.outline i,
+.aimbox.outline .dot {
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.85);
+}
+#aim.outline .ring,
+.aimbox.outline .ring {
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.85), inset 0 0 0 1px rgba(0, 0, 0, 0.85);
 }
 #aim i,
 .aimbox i {
@@ -673,9 +676,7 @@ aside .row {
   left: 50%;
   transform: translate(-50%, -50%);
   text-align: center;
-  background: rgba(8, 14, 24, 0.78);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
+  background: rgba(8, 14, 24, 0.86);
   border: 1px solid var(--line);
   border-radius: 18px;
   padding: 16px 26px 14px;
@@ -1189,8 +1190,6 @@ body.rot dialog {
   transform: translate(-50%, -50%);
   min-width: min(420px, calc(80 * var(--vw, 1vw)));
   background: rgba(8, 14, 24, 0.86);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
   border: 1px solid var(--line);
   border-radius: 14px;
   padding: 12px 18px 10px;
@@ -1406,8 +1405,6 @@ body.coarse #look {
   position: absolute;
   inset: calc(var(--top-safe) + 8px) calc(var(--safe-r, 12px) + 8px) 8px calc(var(--safe-l) + 8px);
   background: rgba(8, 14, 24, 0.93);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
   border: 1px solid var(--line);
   border-radius: 16px;
   z-index: 20;

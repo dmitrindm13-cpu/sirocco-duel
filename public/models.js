@@ -186,8 +186,8 @@ export function meta(i) {
   if (i === 3) return { grip: [0.1, -0.005, 0], knife: true, tip: [-0.2, 0.0, 0] }
   return { grip: [0.09, -0.04, 0], fore: [0.07, -0.06, 0], muzzle: [-0.155, 0.045, 0], mag: [0.09, -0.08, 0], eject: [0.02, 0.05, 0], pistol: true }
 }
-export function item(i, s) {
-  if (realReady()) return realItem(i, s)
+export function item(i, s, lo = false) {
+  if (realReady()) return realItem(i, s, lo)
   let alt = i >= 5
   if (alt) s = i - 5
   const [W, H, row, length, polys] = alt

@@ -198,6 +198,8 @@ const me = { x: 0, z: 19, y: 0, vy: 0, vx: 0, vz: 0, crouch: false, eye: EYE, ai
 // тогда кадры ровные и не медленнее самого быстрого кадра, разрешение не трогаем.
 let BASE_PR = 1
 const DYN = { k: 1, n: 0, sum: 0, min: 1e9, slow: 0 }
+// сколько миллисекунд процессора уходит на кадр: логика и команды отрисовки
+const PERF = { logic: 0, draw: 0 }
 function dynRes(ms) {
   DYN.sum += ms
   DYN.n++
@@ -350,7 +352,8 @@ function settings() {
   // разрешение: на экранах Retina не рисуем в полные 2×, это тяжело для видеокарты
   BASE_PR = Math.min(devicePixelRatio, [0.75, 1.1, 1.6][q])
   renderer.setPixelRatio(Math.max(0.6, BASE_PR * DYN.k))
-  post.setSamples([0, 2, 4][q])
+  // сглаживание: на телефоне не больше 2× (4× на мобильной видеокарте почти не видно, а греет)
+  post.setSamples(Math.min([0, 2, 4][q], document.body.classList.contains("coarse") ? 2 : 4))
   Q = q
   FPS = val("fps")
   FOV = val("fov")
@@ -2025,11 +2028,15 @@ const tmp = V(),
 function frame(t) {
   requestAnimationFrame(frame)
   // меню — 30 кадров, бой — по настройке, на телефоне не больше 60 (меньше нагрев)
-  const cap = !inGame ? 30 : document.body.classList.contains("coarse") ? Math.min(FPS, 60) : FPS
+  const touch = document.body.classList.contains("coarse"),
+    cap = !inGame ? 30 : touch ? Math.min(FPS, 60) : FPS
   if (t - last < 1000 / cap - 1.5) return
+  const f0 = performance.now()
   frameNo++
   if (last && t - last < 250) dynRes(t - last)
-  if (Q === 2 && frameNo % 3 === 0) renderer.shadowMap.needsUpdate = true
+  // тени города статичны; на «Высокой» на компьютере ещё и тени бойцов (на телефоне у них своя мягкая тень —
+  // перерисовывать всю карту теней 20 раз в секунду там слишком дорого и греет)
+  if (Q === 2 && !touch && frameNo % 3 === 0) renderer.shadowMap.needsUpdate = true
   const dt = Math.min(0.05, (t - last) / 1000 || 0.016),
     time = t / 1000
   last = t
@@ -2207,12 +2214,14 @@ function frame(t) {
         }
         o.ch = new Character(p.side)
         o.side = p.side
-        o.ch.root.traverse((m) => (m.castShadow = quality() === 2 && m.isMesh))
+        // на телефоне карта теней не обновляется — иначе тень бойца «застыла» бы на земле
+        o.ch.root.traverse((m) => (m.castShadow = quality() === 2 && m.isMesh && !document.body.classList.contains("coarse")))
         world.add(o.ch.root)
       }
       o.ch.root.visible = !p.spec
       if (p.spec) {
         o.tag.style.display = "none"
+        o.tagShow = false
         continue
       }
       const ip = interp(o.snaps, performance.now() - 110) || p
@@ -2252,14 +2261,27 @@ function frame(t) {
       proj.set(ip.x, (ip.y || 0) + 2.12, ip.z).project(cam)
       // ники только у своих: противника ничто не подсвечивает
       const show = !enemy && p.hp > 0 && proj.z < 1 && Math.abs(proj.x) < 1.1 && Math.abs(proj.y) < 1.1 && dist > 1 && o !== watch
-      o.tag.style.display = show ? "" : "none"
+      if (o.tagShow !== show) {
+        o.tagShow = show
+        o.tag.style.display = show ? "" : "none"
+      }
       if (show) {
         const txt = (enemy ? "" : "▼ ") + (p.name || TEAM_NAME[p.side])
         if (o.tag.textContent !== txt) o.tag.textContent = txt
-        o.tag.style.left = ((proj.x + 1) / 2) * W() + "px"
-        o.tag.style.top = ((1 - proj.y) / 2) * H() + "px"
-        o.tag.style.color = TEAM_COLOR[p.side]
-        o.tag.classList.toggle("mate", !enemy)
+        // сдвиг через transform: браузер не пересчитывает разметку страницы каждый кадр
+        const tx = Math.round(((proj.x + 1) / 2) * W()),
+          ty = Math.round(((1 - proj.y) / 2) * H())
+        if (o.tagX !== tx || o.tagY !== ty) {
+          o.tagX = tx
+          o.tagY = ty
+          o.tag.style.transform = "translate(" + tx + "px," + ty + "px) translate(-50%,-100%)"
+        }
+        if (o.tagSide !== p.side) {
+          o.tagSide = p.side
+          o.tag.style.left = o.tag.style.top = "0"
+          o.tag.style.color = TEAM_COLOR[p.side]
+          o.tag.classList.toggle("mate", !enemy)
+        }
       }
     }
     // руки
@@ -2295,7 +2317,8 @@ function frame(t) {
     }
     // в прицеле (красная точка, мушка) перекрестие не нужно
     $("aim").classList.toggle("hidden", scope > 0 || !alive || !!watch || (vm.t.ads > 0.6 && !isKnife(gun)))
-    drawRadar(mine)
+    // миникарта — 20 раз в секунду, глазу хватает
+    if (frameNo % 3 === 0) drawRadar(mine)
   }
   // гранаты и дым
   for (const m of nadeMeshes.values()) {
@@ -2353,6 +2376,8 @@ function frame(t) {
   u.scope.value = scope
   u.exposure.value = 0.95
   u.bloom.value = quality() === 2 ? 0.75 : 0.6
+  const d0 = performance.now()
+  PERF.logic = PERF.logic * 0.95 + (d0 - f0) * 0.05
   if (quality() > 0) {
     post.begin()
     renderer.render(world, cam)
@@ -2366,6 +2391,7 @@ function frame(t) {
     renderer.clearDepth()
     renderer.render(overlay, handCam)
   }
+  PERF.draw = PERF.draw * 0.95 + (performance.now() - d0) * 0.05
 }
 await step("Почти готово…", 95)
 renderer.compile(world, cam)
@@ -2404,7 +2430,7 @@ requestAnimationFrame(frame)
 $("home").hidden = false
 $("loader").classList.add("out")
 setTimeout(() => $("loader").remove(), 700)
-window.__sirocco = { get net() { return net }, recoil, punch, sound, throwNade, dbg: () => ({ others, myId, now: performance.now() }), world, cam, state: () => state, me, look, vm, renderer, equip, onShot, ticker, others, get myId() { return myId }, set fire(v) { fire = v }, reload: () => reloadSeq++, zoom: (v) => (zoom = v) }
+window.__sirocco = { get net() { return net }, PERF, DYN, post, overlay, handCam, quality, recoil, punch, sound, throwNade, dbg: () => ({ others, myId, now: performance.now() }), world, cam, state: () => state, me, look, vm, renderer, equip, onShot, ticker, others, get myId() { return myId }, set fire(v) { fire = v }, reload: () => reloadSeq++, zoom: (v) => (zoom = v) }
 
 if ("serviceWorker" in navigator && !["localhost", "127.0.0.1"].includes(location.hostname))
   navigator.serviceWorker.register("sw.js").catch(() => {})

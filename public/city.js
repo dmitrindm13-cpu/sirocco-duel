@@ -3,6 +3,20 @@
 // HDR-небо с освещением по изображению (IBL), солнце берётся из HDRI.
 import * as T from "./three.js"
 import { mergeGeometries } from "./merge.js"
+// копия геометрии с обычными float-атрибутами (сжатые meshopt-модели хранят их в int8/int16)
+function floatGeometry(src) {
+  const g = new T.BufferGeometry()
+  for (const [name, a] of Object.entries(src.attributes)) {
+    const n = a.count,
+      k = a.itemSize,
+      arr = new Float32Array(n * k),
+      get = [a.getX, a.getY, a.getZ, a.getW]
+    for (let i = 0; i < n; i++) for (let j = 0; j < k; j++) arr[i * k + j] = get[j].call(a, i)
+    g.setAttribute(name, new T.BufferAttribute(arr, k))
+  }
+  if (src.index) g.setIndex(Array.from(src.index.array))
+  return g
+}
 import { GLTFLoader } from "./lib/jsm/GLTFLoader.js"
 import { RGBELoader } from "./lib/jsm/RGBELoader.js"
 import { MeshoptDecoder } from "./lib/jsm/meshopt_decoder.module.js"
@@ -425,7 +439,8 @@ export async function build(scene, walls, renderer, opts = {}) {
     ["wooden_crate_01", "barrel_03", "potted_plant_04", "planter_pot_clay", "ceramic_vase_01", "ceramic_vase_02", "painted_wooden_bench", "outdoor_table_chair_set_01", "street_lamp_02"].map(load),
   )
   report(88)
-  const props = []
+  const props = [],
+    propObjs = [] // все неподвижные модели — в конце склеим по материалам
   const sizeOf = (o) => new T.Box3().setFromObject(o).getSize(new T.Vector3())
   function place(src, x, z, ry = 0, scale = 1, collide = 0) {
     const o = src.clone()
@@ -439,6 +454,7 @@ export async function build(scene, walls, renderer, opts = {}) {
       }
     })
     scene.add(o)
+    propObjs.push(o)
     if (collide) props.push([x, z, collide, collide, 1])
     return o
   }
@@ -459,6 +475,7 @@ export async function build(scene, walls, renderer, opts = {}) {
         o.position.set(x - w / 2 + cw * (i + 0.5), -crateBase.min.y * (h / cs.y), z - d / 2 + cd * (j + 0.5))
         o.traverse((c) => c.isMesh && (c.castShadow = c.receiveShadow = true))
         scene.add(o)
+        propObjs.push(o)
       }
   }
   // детали — симметрично для честной игры
@@ -495,6 +512,31 @@ export async function build(scene, walls, renderer, opts = {}) {
     place(barrel, x - s * (ix + 0.1), z + iz + 0.1, 0.5, 1, 0.75)
     place(plant, x + s * (ix + 0.15), z + iz + 0.15, 0, 1.2, 0.55)
     place(vase1, x - s * (ix + 0.2), z - iz - 0.2, 0, 1.1, 0.45)
+  }
+  // ящики, бочки, вазы и мебель неподвижны: склеиваем их по материалам —
+  // вместо ~150 отдельных отрисовок за кадр остаётся пара десятков
+  {
+    const groups = new Map()
+    for (const o of propObjs) {
+      o.updateMatrixWorld(true)
+      o.traverse((c) => {
+        if (!c.isMesh || Array.isArray(c.material)) return
+        const g = floatGeometry(c.geometry).applyMatrix4(c.matrixWorld),
+          key = c.material.uuid + "|" + Object.keys(g.attributes).sort().join(",") + "|" + !!g.index
+        if (!groups.has(key)) groups.set(key, { m: c.material, list: [] })
+        groups.get(key).list.push(g)
+      })
+      scene.remove(o)
+    }
+    for (const { m, list } of groups.values()) {
+      const geo = mergeGeometries(list)
+      if (!geo) continue
+      geo.computeBoundingSphere()
+      const mesh = new T.Mesh(geo, m)
+      mesh.castShadow = mesh.receiveShadow = true
+      mesh.matrixAutoUpdate = false
+      scene.add(mesh)
+    }
   }
   // --- затенение у стен
   {

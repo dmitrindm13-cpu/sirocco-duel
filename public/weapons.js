@@ -85,11 +85,27 @@ function bakeSkins(scene) {
     o.parent.remove(o)
   }
 }
+// тяжёлые модели в руках у других игроков рисуем упрощёнными (assets/weapons/lo):
+// издалека это несколько пикселей, а треугольников было по 10–22 тысячи
+const LO = new Set(["ak", "awp", "deagle", "m4", "m249"])
+export const lowTemplates = {}
 export async function loadWeapons() {
   await Promise.all(
     Object.entries(SPEC).map(async ([name, s]) => {
       const g = await gltf.loadAsync("assets/weapons/" + name + ".glb")
-      const inner = g.scene
+      const fit = build(g.scene, s)
+      templates[name] = fit.wrap
+      if (LO.has(name))
+        gltf
+          .loadAsync("assets/weapons/lo/" + name + ".glb")
+          .then((lo) => (lowTemplates[name] = build(lo.scene, s, fit).wrap))
+          .catch(() => {})
+    }),
+  )
+}
+// модель → оружие нужной длины, дуло в −X; fit — взять масштаб и центр полной модели
+function build(inner, s, fit) {
+  {
       bakeSkins(inner)
       const root = new T.Group()
       root.add(inner)
@@ -97,11 +113,11 @@ export async function loadWeapons() {
       else inner.rotation.set(...s.rot)
       root.updateMatrixWorld(true)
       let b = new T.Box3().setFromObject(root)
-      const k = s.len / b.getSize(new T.Vector3()).x
+      const k = fit ? fit.k : s.len / b.getSize(new T.Vector3()).x
       root.scale.setScalar(k)
       root.updateMatrixWorld(true)
       b = new T.Box3().setFromObject(root)
-      const c = b.getCenter(new T.Vector3())
+      const c = fit ? fit.c : b.getCenter(new T.Vector3())
       root.position.sub(c)
       // лишние детали (патрон рядом с пистолетом и т.п.)
       const drop = []
@@ -118,9 +134,8 @@ export async function loadWeapons() {
           o.castShadow = true
         }
       })
-      templates[name] = wrap
-    }),
-  )
+      return { wrap, k, c }
+  }
 }
 
 const SKIN_GLSL = `
@@ -194,11 +209,11 @@ const STAND_IN = {
   17: { base: 0, tint: 0x30332f, scale: 1.18 }, // M249
 }
 // i — номер оружия в арсенале, s — скин (0..5)
-export function realItem(i, s) {
+export function realItem(i, s, lo = false) {
   const own = FILE[i] && templates[FILE[i]],
     st = own ? null : STAND_IN[i],
     base = own ? i : st ? st.base : i >= 5 ? 4 : i,
-    tpl = templates[FILE[base]],
+    tpl = (lo && lowTemplates[FILE[base]]) || templates[FILE[base]],
     obj = tpl.clone(true),
     fin = own ? null : st || (i >= 5 ? PISTOL[i - 4] : null)
   obj.traverse((o) => {

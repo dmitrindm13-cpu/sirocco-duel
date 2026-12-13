@@ -498,7 +498,7 @@ export class Character {
       this.gun.traverse((o) => o.isMesh && !o.userData.keep && o.geometry.dispose())
     }
     const g = new T.Group(),
-      model = item(w, skin)
+      model = item(w, skin, true)
     model.rotation.y = -Math.PI / 2
     model.castShadow = true
     g.add(model)
