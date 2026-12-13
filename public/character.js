@@ -814,6 +814,16 @@ export class FPArms {
       S.up.updateMatrixWorld(true)
     }
     boneIK(S.up, S.fore, h, wrist, pole)
+    // предплечье проворачивается вслед за кистью — запястье не скручивается «тряпкой»
+    {
+      const ax = h.getWorldPosition(_v1).sub(S.fore.getWorldPosition(_v2)).normalize(),
+        cur = h.getWorldQuaternion(new T.Quaternion()),
+        d = q.clone().multiply(cur.invert()),
+        tw = d.x * ax.x + d.y * ax.y + d.z * ax.z,
+        ang = 2 * Math.atan2(tw, d.w),
+        a = Math.atan2(Math.sin(ang), Math.cos(ang))
+      if (Math.abs(a) > 0.01) rotWorld(S.fore, ax, a * 0.75)
+    }
     h.parent.getWorldQuaternion(_q2)
     h.quaternion.copy(_q2.invert().multiply(q))
     h.updateMatrixWorld(true)
@@ -853,7 +863,7 @@ export class FPArms {
       tgt = (p) => gun.localToWorld(p.clone())
     this.long = mode === "rifle"
     const R = mode === "knife" ? GRIPS.knifeR : mode === "pistol" ? GRIPS.pistolR : GRIPS.rifleR
-    this.place("R", tgt(grip), G(R.F), G(R.N), V(0.7, -1, 0.3), R.curl, R.thumb ? G(R.thumb) : null)
+    this.place("R", tgt(grip).add(G(mode === "knife" ? [0, 0, 0] : [0, -0.006, 0.032])), G(R.F), G(R.N), V(0.7, -1, 0.3), R.curl, R.thumb ? G(R.thumb) : null)
     const reaching = rl > 0.12 && rl < 0.88
     if (mode === "knife" || (reaching && mode !== "knife")) {
       // свободная левая рука: опущена, во время перезарядки — к магазину и обратно
