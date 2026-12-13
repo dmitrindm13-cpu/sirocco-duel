@@ -694,11 +694,11 @@ export async function loadArms() {
 export const armsReady = () => !!ARMS
 // Хват в системе оружия (ствол −Z, верх +Y, право +X): F — от запястья к костяшкам, N — из ладони к рукояти
 const GRIPS = {
-  rifleR: { F: [-0.1, -0.32, -1], N: [-1, -0.05, 0.05], curl: [0.5, 1.2, 1.25, 1.2, 0.55] },
-  rifleL: { F: [0.8, 0.05, -0.6], N: [0.3, 1, 0], curl: [1.25, 1.45, 1.5, 1.55, 0.7] },
-  pistolR: { F: [-0.08, -0.3, -1], N: [-1, -0.05, 0.05], curl: [0.45, 1.2, 1.25, 1.2, 0.55] },
-  pistolL: { F: [0.15, -0.25, -1], N: [1, 0.15, 0], curl: [0.9, 1.0, 1.05, 1.1, 0.35] },
-  knifeR: { F: [0, -1, -0.15], N: [-1, 0, 0], curl: [1.2, 1.3, 1.3, 1.25, 0.6] },
+  rifleR: { F: [-0.1, -0.32, -1], N: [-1, -0.05, 0.05], curl: [0.35, 1.05, 1.1, 1.1, 0.55], thumb: [-0.35, 0.25, -1] },
+  rifleL: { F: [0.85, 0.05, -0.5], N: [0.2, 1, 0], curl: [0.95, 1.05, 1.1, 1.15], thumb: [-0.1, 0.25, -1] },
+  pistolR: { F: [-0.08, -0.3, -1], N: [-1, -0.05, 0.05], curl: [0.3, 1.05, 1.1, 1.1], thumb: [-0.3, 0.3, -1] },
+  pistolL: { F: [0.15, -0.25, -1], N: [1, 0.15, 0], curl: [0.8, 0.9, 0.95, 1.0], thumb: [0.15, 0.35, -1] },
+  knifeR: { F: [0, -1, -0.15], N: [-1, 0, 0], curl: [1.05, 1.1, 1.1, 1.05, 0.6] },
   freeL: { F: [0.2, -1, -0.3], N: [1, 0, 0], curl: [0.35, 0.4, 0.45, 0.5, 0.2] },
 }
 const FINGERS = ["point", "middle", "ring", "pink", "thumb"]
@@ -769,8 +769,12 @@ export class FPArms {
       if (W(find(s + "_thumb3")).sub(wr).dot(N) < 0) N.negate()
       const qi = h.getWorldQuaternion(new T.Quaternion()).invert()
       const palm = wr.clone().lerp(m1, 0.55).addScaledVector(N, 0.024)
+      const up = find(s + "_arm"),
+        fo = find(s + "_elbow")
       this.S[s] = {
-        up: find(s + "_arm"),
+        upRest: up.position.clone(),
+        len: W(up).distanceTo(W(fo)) + W(fo).distanceTo(wr),
+        up,
         fore: find(s + "_elbow"),
         hand: h,
         F: F.clone().applyQuaternion(qi),
@@ -788,7 +792,7 @@ export class FPArms {
     if (c != null) u.uTint.value.set(c).convertSRGBToLinear()
   }
   // кисть с ориентацией (F, N) в мире, точка хвата — в pos
-  place(s, pos, Fw, Nw, pole, curl) {
+  place(s, pos, Fw, Nw, pole, curl, thumbW = null) {
     const S = this.S[s],
       h = S.hand
     // поворот кисти: локальные (F, N, F×N) → мировые (F, N, F×N)
@@ -799,34 +803,57 @@ export class FPArms {
       q = new T.Quaternion().setFromRotationMatrix(Mw.multiply(Ml.transpose()))
     const sc = h.getWorldScale(_v4).x,
       wrist = pos.clone().sub(S.grip.clone().multiplyScalar(sc).applyQuaternion(q))
+    // рука короче, чем нужно, — плечо (оно за кадром) подаём вперёд, чтобы кисть легла точно на место
+    const sh = S.up.getWorldPosition(_v1),
+      reach = S.len * 0.97,
+      need = sh.distanceTo(wrist)
+    if (need > reach) {
+      const shift = wrist.clone().sub(sh).setLength(need - reach),
+        to = sh.clone().add(shift)
+      S.up.position.copy(S.up.parent.worldToLocal(to))
+      S.up.updateMatrixWorld(true)
+    }
     boneIK(S.up, S.fore, h, wrist, pole)
     h.parent.getWorldQuaternion(_q2)
     h.quaternion.copy(_q2.invert().multiply(q))
     h.updateMatrixWorld(true)
-    // пальцы обхватывают рукоять: каждый сустав сгибаем к ладони
-    const N = n.clone()
+    // пальцы обхватывают рукоять, как кулак: все суставы гнутся вокруг линии костяшек
+    const axis = f.clone().cross(n).normalize()
     S.fingers.forEach((chain, fi) => {
+      if (fi === 4) return
       const a = curl[fi]
-      for (let k = 0; k < 3; k++) {
-        const b = chain[k],
-          c = chain[k + 1]
-        if (!b || !c) continue
-        const dir = c.getWorldPosition(_v1).sub(b.getWorldPosition(_v2)).normalize(),
-          ax = dir.clone().cross(N)
-        if (ax.lengthSq() < 1e-6) continue
-        rotWorld(b, ax.normalize(), a * (fi === 4 ? [0.35, 0.5, 0.45][k] : [0.75, 1, 0.8][k]))
-      }
+      for (let k = 0; k < 3; k++) if (chain[k] && chain[k + 1]) rotWorld(chain[k], axis, a * [0.8, 1, 0.75][k])
     })
+    // большой палец: вдоль рукояти/цевья, вперёд
+    const th = S.fingers[4]
+    if (th[0] && th[3]) {
+      if (thumbW) {
+        const from = th[3].getWorldPosition(_v1).sub(th[0].getWorldPosition(_v2))
+        swing(th[0], from, thumbW.clone())
+        for (let k = 1; k < 3; k++) if (th[k]) rotWorld(th[k], axis, 0.18)
+      } else {
+        const a = curl[4] ?? 0.5
+        for (let k = 0; k < 3; k++) {
+          const b = th[k],
+            c = th[k + 1]
+          if (!b || !c) continue
+          const dir = c.getWorldPosition(_v1).sub(b.getWorldPosition(_v2)).normalize(),
+            ax = dir.clone().cross(n)
+          if (ax.lengthSq() > 1e-6) rotWorld(b, ax.normalize(), a * [0.35, 0.5, 0.45][k])
+        }
+      }
+    }
   }
-  solve(gun, grip, fore, mode, mag, rl, dt) {
+  solve(gun, grip, fore, mode, mag, rl, dt, exact = false) {
     this.bones.forEach((b, i) => b.quaternion.copy(this.rest[i]))
+    for (const s of ["R", "L"]) this.S[s].up.position.copy(this.S[s].upRest)
     this.group.updateMatrixWorld(true)
     const gq = gun.getWorldQuaternion(new T.Quaternion()),
       G = (v) => V(...v).applyQuaternion(gq),
       tgt = (p) => gun.localToWorld(p.clone())
     this.long = mode === "rifle"
     const R = mode === "knife" ? GRIPS.knifeR : mode === "pistol" ? GRIPS.pistolR : GRIPS.rifleR
-    this.place("R", tgt(grip), G(R.F), G(R.N), V(0.7, -1, 0.3), R.curl)
+    this.place("R", tgt(grip), G(R.F), G(R.N), V(0.7, -1, 0.3), R.curl, R.thumb ? G(R.thumb) : null)
     const reaching = rl > 0.12 && rl < 0.88
     if (mode === "knife" || (reaching && mode !== "knife")) {
       // свободная левая рука: опущена, во время перезарядки — к магазину и обратно
@@ -839,11 +866,11 @@ export class FPArms {
     } else if (mode === "pistol") {
       // левая обхватывает правую снизу-слева
       const L = GRIPS.pistolL
-      this.place("L", tgt(grip).add(G([-0.032, -0.02, 0.004])), G(L.F), G(L.N), V(-0.7, -1, 0.2), L.curl)
+      this.place("L", tgt(grip).add(G([-0.032, -0.02, 0.004])), G(L.F), G(L.N), V(-0.7, -1, 0.2), L.curl, G(L.thumb))
     } else {
       const L = GRIPS.rifleL
       // левая — на цевье, впереди магазина
-      this.place("L", tgt(fore).add(G([-0.004, -0.01, this.long ? -0.075 : 0])), G(L.F), G(L.N), V(-0.7, -1, 0.2), L.curl)
+      this.place("L", exact ? tgt(fore).add(G([-0.018, 0, 0])) : tgt(fore).add(G([-0.004, -0.01, this.long ? -0.075 : 0])), G(L.F), G(L.N), V(-0.7, -1, 0.2), L.curl, G(L.thumb))
     }
   }
 }
@@ -1217,6 +1244,7 @@ export class Viewmodel {
     const toGun = (p) => V(-p[2], p[1], p[0])
     this.gripP = toGun(m.grip)
     this.foreP = m.fore ? toGun(m.fore) : null
+    this.lhP = m.lh ? toGun(m.lh) : null
     const right = this.fp ? null : fist(skin, 0, true)
     if (right) {
       right.position.copy(toGun(m.grip))
@@ -1440,7 +1468,7 @@ export class Viewmodel {
     this.group.updateMatrixWorld(true)
     if (this.fp) {
       const mode = this.meta.knife ? "knife" : this.meta.pistol ? "pistol" : "rifle"
-      this.fp.solve(this.gun, this.gripP, this.foreP || this.gripP, mode, this.mag, rl, dt)
+      this.fp.solve(this.gun, this.gripP, this.lhP || this.foreP || this.gripP, mode, this.mag, rl, dt, !!this.lhP)
       return
     }
     // руки через IK

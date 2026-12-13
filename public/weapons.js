@@ -14,7 +14,8 @@ const SPEC = {
 }
 // Точки в координатах модели (метры): рукоять, цевьё, дуло, магазин, окно выброса
 export const REAL_META = {
-  0: { grip: [0.203, -0.026, 0], fore: [-0.074, 0.038, 0], muzzle: [-0.445, 0.058, 0], mag: [0.03, -0.03, 0], eject: [0.08, 0.054, 0], len: 0.88 },
+  // lh — где левая рука обхватывает цевьё (по геометрии модели)
+  0: { grip: [0.203, -0.026, 0], fore: [-0.074, 0.038, 0], lh: [-0.15, 0.066, -0.008], muzzle: [-0.445, 0.058, 0], mag: [0.03, -0.03, 0], eject: [0.08, 0.054, 0], len: 0.88 },
   1: { grip: [0.31, -0.062, 0], fore: [-0.127, -0.03, 0], muzzle: [-0.61, 0.03, 0], mag: [0.16, -0.08, 0], eject: [0.23, 0.039, 0], len: 1.2 },
   2: { grip: [0.085, -0.003, 0], knife: true, tip: [-0.153, 0, 0], len: 0.31 },
   3: { grip: [0.075, 0, 0], knife: true, tip: [-0.15, 0, 0], len: 0.3 },
@@ -148,7 +149,7 @@ export function realItem(i, s) {
   })
   if (fin) obj.scale.setScalar(fin.scale)
   const m = { ...REAL_META[base] }
-  if (fin) for (const k of ["grip", "fore", "muzzle", "mag", "eject"]) if (m[k]) m[k] = m[k].map((v) => v * fin.scale)
+  if (fin) for (const k of ["grip", "fore", "lh", "muzzle", "mag", "eject"]) if (m[k]) m[k] = m[k].map((v) => v * fin.scale)
   obj.userData.meta = m
   obj.userData.real = true
   return obj
