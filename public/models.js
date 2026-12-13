@@ -11,15 +11,7 @@ export const paths = [
   "10_Sidearms",
 ].map((n) => "art/" + n + ".jpg")
 export const names = ["AK", "AWP", "M9", "Butterfly", "Deagle"]
-export const pistols = [
-  "Deagle",
-  "Compact",
-  "Heavy",
-  "Silent",
-  "Competition",
-  "Revolver",
-  "Machine",
-]
+export const pistols = ["Desert Eagle", "Glock-17", "P250", "USP-S", "Five-SeveN", "Револьвер .357", "CZ75-Auto"]
 const silhouettes = [
   [
     [69, 16, 78, 10, 216, 11, 224, 35, 195, 48, 71, 49],

@@ -7,7 +7,9 @@ import { gltf } from "./city.js"
 import { grenadeMesh } from "./effects.js"
 import * as SkeletonUtils from "./lib/jsm/SkeletonUtils.js"
 import { RoundedBoxGeometry as RB } from "./lib/jsm/RoundedBoxGeometry.js"
-import { STATS, isKnife } from "./sim.js"
+import { STATS, isKnife, ARSENAL } from "./sim.js"
+const kindOf = (w) => ARSENAL[w]?.kind || ""
+const heavyKick = (w) => ["sniper", "shotgun"].includes(kindOf(w))
 
 const fab = TX.fabric()
 const V = (x, y, z) => new T.Vector3(x, y, z)
@@ -1241,9 +1243,9 @@ export class Viewmodel {
     this.mag = m.mag ? toGun(m.mag) : null
     // базовая поза: рукоять в правом нижнем углу, ствол смотрит к прицелу
     const knife = !!m.knife,
-      long = w < 2,
+      long = !nade && ["rifle", "sniper", "smg", "shotgun", "heavy"].includes(kindOf(w)),
       g0 = toGun(m.grip),
-      want = m.grenade ? V(0.13, -0.13, -0.3) : knife ? V(0.14, -0.15, -0.31) : w === 1 ? V(0.15, -0.18, -0.38) : long ? V(0.14, -0.16, -0.35) : V(0.1, -0.125, -0.32),
+      want = m.grenade ? V(0.13, -0.13, -0.3) : knife ? V(0.14, -0.15, -0.31) : kindOf(w) === "sniper" ? V(0.15, -0.18, -0.38) : long ? V(0.14, -0.16, -0.35) : V(0.1, -0.125, -0.32),
       r = m.grenade ? new T.Euler(0.2, 0.2, 0.1, "YXZ") : knife ? new T.Euler(0.45, 0.45, 0.3, "YXZ") : new T.Euler(0, 0, 0, "YXZ"),
       mz = this.muzzle
     // ствол сводится в центр экрана (перекрестие) на дистанции 14 м
@@ -1261,11 +1263,14 @@ export class Viewmodel {
     this.holder.rotation.order = "YXZ"
     // прицеливание: линия прицела точно на оси взгляда
     this.sight = null
-    if (w === 0) {
+    if (!nade && (kindOf(w) === "rifle" || kindOf(w) === "heavy")) {
       // AK: коллиматор, глаз в 19 см за стеклом
+      // коллиматор на крышке ствольной коробки (модель может быть масштабирована)
+      const sc = model.scale.x
       this.sight = redDotSight()
+      this.sight.scale.setScalar(sc)
       g.add(this.sight)
-      this.adsPos = V(-DOT.x, -DOT.y, -0.24 - DOT.z)
+      this.adsPos = V(-DOT.x * sc, -DOT.y * sc, -0.24 - DOT.z * sc)
     } else if (m.pistol) {
       // пистолет на вытянутых руках: верх мушки ровно в центре
       g.updateMatrixWorld(true)
@@ -1305,7 +1310,7 @@ export class Viewmodel {
     const t = this.t,
       dt = o.dt
     if (!this.gun) return
-    t.kick = Math.max(0, t.kick - dt * (this.weapon === 1 ? 3 : 9))
+    t.kick = Math.max(0, t.kick - dt * (heavyKick(this.weapon) ? 3 : 9))
     t.slash = Math.max(0, t.slash - dt * 3.2)
     t.draw = Math.min(1, t.draw + dt * 3)
     t.drawT += dt
@@ -1426,7 +1431,7 @@ export class Viewmodel {
     h.position.y += sy
     h.position.z += sz
     h.rotation.set(
-      b.r.x * (1 - ads) + t.kick * (this.weapon === 1 ? 0.18 : 0.09) * (this.meta.knife ? 0 : 1) - (1 - draw) * 0.9 + rk * 0.35 + t.lag.y + rx,
+      b.r.x * (1 - ads) + t.kick * (heavyKick(this.weapon) ? 0.18 : 0.09) * (this.meta.knife ? 0 : 1) - (1 - draw) * 0.9 + rk * 0.35 + t.lag.y + rx,
       b.r.y * (1 - ads) + t.lag.x + ry,
       b.r.z * (1 - ads) + rk * 0.7 + t.lag.x * 0.6 + rz,
     )

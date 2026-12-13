@@ -25,10 +25,11 @@ test("укрытия блокируют выстрел", () => {
   const { room, a, b } = duel()
   assert.ok(blocked(0, 0))
   assert.equal(clear(0, 19, 0, -1, 38), false)
+  a.weapon = 0
   a.fire = true
   room.tick(4)
   assert.equal(b.hp, 100)
-  assert.equal(a.ammo[0], 23)
+  assert.equal(a.ammo[0], 29)
 })
 
 test("матч до пяти побед и сброс", () => {
@@ -86,7 +87,7 @@ test("перезарядка", () => {
   a.refill(1)
   a.update(2)
   assert.equal(a.ammo[4], 0)
-  a.update(3)
+  a.update(3.2)
   assert.equal(a.ammo[4], STATS[4][2])
 })
 
@@ -187,6 +188,7 @@ test("гранаты: одна дымовая и одна слеповая на 
   a.pitch = -0.1
   b.yaw = Math.PI // смотрит на a
   b.pitch = 0
+  a.nades = [1, 1] // куплены
   a.control({ x: 0, z: 9, yaw: 0, pitch: -0.1, weapon: 0, round: room.round, flashN: 1 }, 10.01, room)
   assert.equal(a.nades[1], 0)
   assert.equal(room.nadesInAir.length, 1)
@@ -388,6 +390,7 @@ test("своя слеповая перед собой ослепляет, отв
     a.z = 9
     a.yaw = 0
     a.pitch = -0.1
+    a.nades = [1, 1]
     a.control({ x: 0, z: 9, yaw: 0, pitch: -0.1, weapon: 0, round: room.round, flashN: 1 }, 5.01, room)
     a.yaw = turn
     for (let t = 5.04; t < 7; t += 0.02) room.tick(t)
@@ -474,4 +477,124 @@ test("нож в спину убивает сразу, в лицо — нет", a
   }
   assert.equal(hit(0), 0) // b смотрит от a (−z) — удар в спину
   assert.ok(hit(Math.PI) > 0) // b смотрит на a
+})
+
+
+// ---------- закупка и деньги
+function ecoDuel() {
+  return import("../public/sim.js").then((m) => {
+    const room = new m.Room(() => 0.5)
+    const a = room.join(0, 0, "A", 0)
+    const b = room.join(1, 0, "B", 0)
+    return { m, room, a, b }
+  })
+}
+let buyN = 0
+const buy = (p, id, room, now) => p.control({ x: p.x, z: p.z, yaw: p.yaw, pitch: 0, weapon: p.weapon, round: room.round, buyN: ++buyN, buy: id }, now, room)
+
+test("старт: $800, пистолет команды и нож, AK не по карману", async () => {
+  const { room, a, b } = await ecoDuel()
+  assert.equal(a.money, 800)
+  assert.equal(a.secondary, 5) // Glock у «Прилива»
+  assert.equal(b.secondary, 7) // USP-S у «Искры»
+  assert.equal(a.weapon, 5)
+  room.tick(1)
+  buy(a, 0, room, 1)
+  assert.equal(a.primary, -1)
+  assert.equal(a.money, 800)
+  buy(a, 4, room, 1.1) // Desert Eagle $700
+  assert.equal(a.secondary, 4)
+  assert.equal(a.money, 100)
+  assert.equal(a.weapon, 4)
+})
+
+test("закупка только первые 15 секунд раунда", async () => {
+  const { room, a } = await ecoDuel()
+  room.tick(4) // раунд начался в 3
+  buy(a, 102, room, 4)
+  assert.equal(a.nades[0], 1)
+  room.tick(19)
+  buy(a, 103, room, 19)
+  assert.equal(a.nades[1], 0)
+  assert.equal(a.money, 500)
+})
+
+test("награда за убийство и деньги за раунд, выживший сохраняет оружие", async () => {
+  const { room, a, b } = await ecoDuel()
+  room.tick(4)
+  a.money = 5000
+  buy(a, 0, room, 4) // AK
+  assert.equal(a.money, 2300)
+  a.x = b.x = 0
+  a.z = 9
+  b.z = 6
+  a.yaw = 0
+  a.pitch = Math.atan(0.2 / 3)
+  a.delay = 0
+  a.fire = true
+  for (const t of [5, 5.15, 5.3]) room.tick(t)
+  a.fire = false
+  assert.equal(b.hp, 0)
+  // +300 за убийство из AK, +3250 за раунд
+  assert.equal(a.money, 2300 + 300 + 3250)
+  assert.equal(b.money, 800 + 1400)
+  room.tick(9) // новый раунд
+  assert.equal(a.primary, 0)
+  assert.equal(a.weapon, 0)
+  assert.equal(b.primary, -1)
+})
+
+test("броня снижает урон, шлем бережёт голову", async () => {
+  const shot = async (armor, helmet, head) => {
+    const { room, a, b } = await ecoDuel()
+    room.tick(4)
+    b.armor = armor
+    b.helmet = helmet
+    a.x = b.x = 0
+    a.z = 9
+    b.z = 6
+    a.weapon = 0
+    a.yaw = 0
+    a.pitch = head ? Math.atan(0.2 / 3) : Math.atan(-0.2 / 3) // голова или грудь
+    a.fire = true
+    room.tick(5)
+    return 100 - b.hp
+  }
+  assert.equal(await shot(0, 0, false), 27)
+  assert.ok((await shot(1, 0, false)) < 27)
+  assert.equal(await shot(1, 0, true), 68) // голова без шлема
+  assert.ok((await shot(1, 1, true)) < 68)
+})
+
+test("дробовик: картечь вблизи убивает, издалека — слабо", async () => {
+  const hit = async (dist) => {
+    const { room, a, b } = await ecoDuel()
+    room.tick(4)
+    a.x = b.x = 0
+    b.z = 9 - dist
+    a.z = 9
+    a.primary = 15
+    a.weapon = 15
+    a.yaw = 0
+    a.pitch = 0
+    a.ads = true
+    a.fire = true
+    room.tick(5)
+    return 100 - b.hp
+  }
+  assert.ok((await hit(3)) >= 100)
+  assert.ok((await hit(14)) < 60)
+})
+
+test("в командном бою покупки бесплатны в любой момент", async () => {
+  const m = await import("../public/sim.js")
+  const room = new m.Room(() => 0.5, { mode: "tdm" })
+  const a = room.join(0, 0, "A", 0)
+  room.join(1, 0, "B", 0)
+  room.tick(40)
+  assert.equal(a.primary, 0) // сразу с AK
+  buy(a, 1, room, 40)
+  assert.equal(a.primary, 1)
+  assert.equal(a.weapon, 1)
+  assert.equal(room.buyLeft(40), -1)
 })

@@ -120,18 +120,29 @@ if(uSkin<1.5){ // Neon Storm
   return mat
 }
 
-// i — индекс оружия (0..10), s — скин (0..5)
+// пока у нового оружия нет своей модели — берём похожую (масштаб и отделка свои)
+const STAND_IN = {
+  11: { base: 0, tint: 0x2b2e33, scale: 0.97 }, // M4A1
+  12: { base: 0, tint: 0x1e2024, scale: 0.72 }, // MP5
+  13: { base: 0, tint: 0x3a3f36, scale: 0.68 }, // P90
+  14: { base: 0, tint: 0x26282c, scale: 0.55 }, // UZI
+  15: { base: 1, tint: 0x4a3a2a, scale: 0.82 }, // Remington 870
+  16: { base: 1, tint: 0x3d4a35, scale: 0.9 }, // SSG-08
+  17: { base: 0, tint: 0x30332f, scale: 1.18 }, // M249
+}
+// i — номер оружия в арсенале, s — скин (0..5)
 export function realItem(i, s) {
-  const base = i >= 5 ? 4 : i,
+  const st = STAND_IN[i],
+    base = st ? st.base : i >= 5 ? 4 : i,
     tpl = templates[FILE[base]],
     obj = tpl.clone(true),
-    fin = i >= 5 ? PISTOL[i - 4] : null
+    fin = st || (i >= 5 ? PISTOL[i - 4] : null)
   obj.traverse((o) => {
     if (o.isMesh) {
       const local = new T.Matrix4().fromArray(o.userData.local)
       o.material = Array.isArray(o.material)
-        ? o.material.map((m) => skinMaterial(m, i >= 5 ? 0 : s, local, fin?.tint))
-        : skinMaterial(o.material, i >= 5 ? 0 : s, local, fin?.tint)
+        ? o.material.map((m) => skinMaterial(m, fin ? 0 : s, local, fin?.tint))
+        : skinMaterial(o.material, fin ? 0 : s, local, fin?.tint)
       o.castShadow = true
     }
   })

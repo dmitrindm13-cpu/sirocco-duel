@@ -2,20 +2,11 @@
 // До 6 игроков: две команды (до 3 на 3) или каждый за себя.
 // Хедшоты, урон по частям тела, движение считается у игрока и проверяется хостом.
 
-// [интервал, урон, магазин, перезарядка]
-export const STATS = [
-  [0.113, 27, 24, 1.6], // 0 AK
-  [1.1, 100, 5, 2], // 1 AWP
-  [0.38, 55, 0, 0], // 2 M9
-  [0.31, 45, 0, 0], // 3 Butterfly
-  [0.25, 41, 9, 1.2], // 4 Deagle
-  [0.19, 27, 14, 1.2], // 5 Compact
-  [0.31, 50, 8, 1.5], // 6 Heavy
-  [0.22, 30, 12, 1.2], // 7 Silent
-  [0.2, 34, 13, 1.25], // 8 Competition
-  [0.45, 64, 6, 1.7], // 9 Revolver
-  [0.1, 19, 18, 1.45], // 10 Machine
-]
+import { ARSENAL, GEAR, MONEY, isPrimary, isPistol, defaultPistol } from "./arsenal.js"
+export { ARSENAL, GEAR, MONEY, SHOP } from "./arsenal.js"
+
+// [интервал, урон, магазин, перезарядка] — из каталога арсенала
+export const STATS = ARSENAL.map((w) => [w.rate, w.dmg, w.mag, w.reload])
 export const WIN = 5
 // Режимы матча
 export const MODES = {
@@ -24,11 +15,12 @@ export const MODES = {
   dm: "Каждый за себя",
 }
 export const MAX_PLAYERS = 6
+const ids = (f) => ARSENAL.filter(f).map((w) => w.id)
 export const ARMS = {
-  all: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+  all: ids(() => true),
   knives: [2, 3],
-  snipers: [1, 2, 3],
-  pistols: [4, 5, 6, 7, 8, 9, 10, 2, 3],
+  snipers: ids((w) => w.kind === "sniper" || w.kind === "knife"),
+  pistols: ids((w) => w.kind === "pistol" || w.kind === "knife"),
 }
 export const defaultConfig = () => ({ mode: "rounds", arms: "all", win: 5, nades: true })
 export function normConfig(c = {}) {
@@ -67,14 +59,31 @@ export const SPREAD = {
   1: { hip: [0.065, 0.08, 0.16], ads: [0.0008, 0.07, 0.16], bloom: [0, 0] }, // AWP: без прицела — в молоко
   4: { hip: [0.008, 0.032, 0.09], ads: [0.005, 0.028, 0.09], bloom: [0.014, 0.045] }, // Deagle
   9: { hip: [0.007, 0.03, 0.09], ads: [0.004, 0.026, 0.09], bloom: [0.014, 0.045] }, // револьвер
-  10: { hip: [0.009, 0.026, 0.08], ads: [0.006, 0.022, 0.08], bloom: [0.005, 0.035] }, // пистолет-пулемёт
+  10: { hip: [0.009, 0.026, 0.08], ads: [0.006, 0.022, 0.08], bloom: [0.005, 0.035] }, // CZ75-Auto
+  11: { hip: [0.004, 0.045, 0.11], ads: [0.0014, 0.038, 0.11], bloom: [0.004, 0.028] }, // M4A1
+  12: { hip: [0.007, 0.03, 0.09], ads: [0.004, 0.026, 0.09], bloom: [0.004, 0.03] }, // MP5
+  13: { hip: [0.008, 0.032, 0.09], ads: [0.005, 0.028, 0.09], bloom: [0.0035, 0.032] }, // P90
+  14: { hip: [0.01, 0.03, 0.09], ads: [0.007, 0.026, 0.09], bloom: [0.005, 0.038] }, // UZI
+  15: { hip: [0.06, 0.07, 0.12], ads: [0.05, 0.065, 0.12], bloom: [0, 0] }, // Remington: картечь
+  16: { hip: [0.03, 0.05, 0.12], ads: [0.0008, 0.035, 0.12], bloom: [0, 0] }, // SSG-08
+  17: { hip: [0.008, 0.06, 0.12], ads: [0.005, 0.055, 0.12], bloom: [0.003, 0.04] }, // M249
+}
+// пробитие брони и падение урона на каждые 10 м после первых 10
+const KIND = {
+  rifle: { pen: 0.78, fall: 0.97 },
+  smg: { pen: 0.6, fall: 0.86 },
+  pistol: { pen: 0.55, fall: 0.9 },
+  sniper: { pen: 0.95, fall: 0.99 },
+  shotgun: { pen: 0.5, fall: 0.55 },
+  heavy: { pen: 0.8, fall: 0.96 },
+  knife: { pen: 0.85, fall: 1 },
 }
 // насколько неточен выстрел сейчас: скорость, прыжок, присед, прицел, очередь
 export function spreadOf(w, { spd = 0, air = false, crouch = false, ads = false, bloom = 0 } = {}) {
   if (isKnife(w)) return 0
   const S = SPREAD[w] || PISTOL_SPREAD,
     [base, move, jump] = ads ? S.ads : S.hip,
-    mv = Math.min(1, spd / 4.6)
+    mv = Math.min(1, spd / (ARSENAL[w]?.speed || 4.6))
   let s = base + move * mv * mv + (air ? jump : 0) + Math.min(S.bloom[1], bloom)
   if (crouch && !air) s *= 0.72
   return s
@@ -85,7 +94,7 @@ export const coolBloom = (b, pause) => Math.max(0, b - Math.max(0, pause - 0.15)
 export const CROUCH_EYE = 1.05
 export const LEAN = 0.42
 export const eyeOf = (p) => (p.crouch ? CROUCH_EYE : EYE)
-export const speedOf = (w) => (isKnife(w) ? 5.8 : 4.6)
+export const speedOf = (w) => ARSENAL[w]?.speed || 4.6
 
 let walls = []
 export function setWalls(w) {
@@ -217,9 +226,11 @@ export function spawn(side, k = 0) {
 const ZONE_MULT = { head: 2.5, belly: 1.25, chest: 1, arm: 0.75, legs: 0.75 }
 
 export class Player {
-  constructor(side, skin, name = "", id = side) {
+  constructor(side, skin, name = "", id = side, knife = 2) {
     this.id = id
     this.side = side
+    this.knife = knife === 3 ? 3 : 2
+    this.money = MONEY.start
     this.skin = skin
     this.name = name
     this.score = 0 // убийства
@@ -248,7 +259,8 @@ export class Player {
     this.hist.push([now, this.x, this.z, this.y, this.crouch, this.lean || 0, this.yaw])
     while (this.hist.length && now - this.hist[0][0] > 0.6) this.hist.shift()
   }
-  reset(k = 0) {
+  // keep — выжил в раунде: оружие и гранаты остаются
+  reset(k = 0, keep = false) {
     const s = spawn(this.side, k)
     this.x = s.x
     this.z = s.z
@@ -262,9 +274,24 @@ export class Player {
     this.reload = 0
     this.delay = 0
     this.moved = 0
-    const cfg = this.cfg || defaultConfig()
-    this.nades = cfg.nades ? [1, 1] : [0, 0] // [дымовая, слеповая] на раунд
-    this.weapon = ARMS[cfg.arms][0]
+    const cfg = this.cfg || defaultConfig(),
+      eco = cfg.mode === "rounds",
+      allow = ARMS[cfg.arms]
+    if (!keep || this.primary === undefined) {
+      this.armor = 0
+      this.helmet = 0
+      const dp = defaultPistol(this.side)
+      this.secondary = allow.includes(dp) ? dp : -1
+      this.primary = -1
+      if (!eco) {
+        // без экономики — сразу с основным оружием
+        this.primary = cfg.arms === "snipers" ? 1 : cfg.arms === "all" ? 0 : -1
+        if (cfg.arms === "pistols") this.secondary = 4
+      }
+      this.nades = eco ? [0, 0] : cfg.nades ? [1, 1] : [0, 0]
+    } else if (!eco) this.nades = cfg.nades ? [1, 1] : [0, 0]
+    // [дымовая, слеповая]
+    this.weapon = this.primary >= 0 ? this.primary : this.secondary >= 0 ? this.secondary : this.knife
     this.respawnAt = 0
     this.blindUntil = 0
     this.spec = false // зашёл посреди раунда — ждёт следующего
@@ -288,8 +315,14 @@ export class Player {
     this.ts = num(m.ts, 1e12, 0)
     this.y = num(m.y, 1.6, 0)
     if (this.y < 0) this.y = 0
+    // покупки: счётчик заказов от игрока
+    const bn = m.buyN | 0
+    if (bn > (this.lastBuyN || 0)) {
+      this.lastBuyN = bn
+      room.buy?.(this, m.buy | 0, now)
+    }
     const i = m.weapon | 0
-    if (i >= 0 && i < STATS.length && this.weapon !== i && ARMS[(this.cfg || defaultConfig()).arms].includes(i)) {
+    if (i >= 0 && i < STATS.length && this.weapon !== i && this.owns(i)) {
       this.weapon = i
       this.delay = Math.max(this.delay, now + 0.22)
       this.reload = 0
@@ -329,6 +362,9 @@ export class Player {
       }
     }
     this.moved = now
+  }
+  owns(i) {
+    return isKnife(i) || i === this.primary || i === this.secondary
   }
   refill(now) {
     const i = this.weapon,
@@ -383,6 +419,7 @@ export class Player {
   shoot(foes, now, rand = Math.random) {
     if (!this.fire || this.delay > now || this.reload || this.hp <= 0) return null
     const i = this.weapon,
+      W = ARSENAL[i],
       [rate, points, cap] = STATS[i]
     if (cap && !this.ammo[i]) {
       this.refill(now)
@@ -391,48 +428,66 @@ export class Player {
     this.seq++
     this.delay = now + rate
     if (cap) this.ammo[i]--
-    // разброс: пуля уходит в случайную точку конуса
+    // разброс: каждая пуля (картечина) уходит в случайную точку конуса
     if (this.spd && now - (this.moved || 0) > 0.25) this.spd = 0 // давно нет движения
     this.bloom = coolBloom(this.bloom, now - this.lastShot)
     const cone = spreadOf(i, { spd: this.spd, air: this.y > 0.05, crouch: this.crouch, ads: this.ads, bloom: this.bloom }),
-      r = cone * Math.sqrt(rand()),
-      a = rand() * Math.PI * 2
-    this.sd = [+(r * Math.cos(a)).toFixed(4), +(r * Math.sin(a)).toFixed(4)]
+      K = KIND[W.kind] || KIND.rifle,
+      hits = new Map()
+    let first = null
+    for (let n = 0; n < (W.pellets || 1); n++) {
+      const r = cone * Math.sqrt(rand()),
+        a = rand() * Math.PI * 2,
+        sd = [r * Math.cos(a), r * Math.sin(a)]
+      if (!first) first = sd
+      const yaw = this.yaw + sd[0],
+        pitch = this.pitch + sd[1]
+      let best = null
+      for (const q of foes || []) {
+        if (!q || q === this || q.hp <= 0) continue
+        // цель там, где её видел стрелок (с учётом задержки), а не где она сейчас
+        const pose = this.lag ? q.poseAt(now - this.lag) : q,
+          h = this.hitTest(pose, yaw, pitch)
+        if (h && (!best || h.t < best.t)) best = { ...h, q, pose }
+      }
+      if (!best) continue
+      const { q, pose } = best
+      let zone = best.zone,
+        dmg = points * (isKnife(i) ? 1 : ZONE_MULT[zone]) * Math.pow(K.fall, Math.max(0, best.t - 10) / 10)
+      // нож в спину — сразу насмерть
+      if (isKnife(i)) {
+        const dx = this.x - pose.x,
+          dz = this.z - pose.z,
+          d = Math.hypot(dx, dz) || 1
+        if ((-Math.sin(pose.yaw) * dx - Math.cos(pose.yaw) * dz) / d < -0.35) {
+          zone = "back"
+          dmg = 150
+        }
+      }
+      // броня гасит урон (голову — только шлем)
+      if (q.armor && zone !== "back" && (zone !== "head" || q.helmet)) dmg *= K.pen
+      const h = hits.get(q) || { q, dmg: 0, zone, was: q.hp }
+      h.dmg += dmg
+      if (zone === "head" || zone === "back") h.zone = zone
+      hits.set(q, h)
+    }
+    this.sd = [+first[0].toFixed(4), +first[1].toFixed(4)]
     this.bloom += bloomStep(i)
     this.lastShot = now
-    const yaw = this.yaw + this.sd[0],
-      pitch = this.pitch + this.sd[1]
-    let best = null
-    for (const q of foes || []) {
-      if (!q || q === this || q.hp <= 0) continue
-      // цель там, где её видел стрелок (с учётом задержки), а не где она сейчас
-      const pose = this.lag ? q.poseAt(now - this.lag) : q,
-        h = this.hitTest(pose, yaw, pitch)
-      if (h && (!best || h.t < best.t)) best = { ...h, q, pose }
+    if (!hits.size) return null
+    const out = []
+    for (const h of hits.values()) {
+      h.dmg = Math.round(h.dmg)
+      if (h.zone === "head") this.heads++
+      this.zone = h.zone
+      this.hits++
+      this.hitTo = h.q.id
+      this.hitDmg = h.dmg
+      h.q.hp = Math.max(0, h.q.hp - h.dmg)
+      h.q.lastBy = this.id
+      out.push(h)
     }
-    if (!best) return null
-    const { q, pose } = best
-    let { zone } = best,
-      dmg = Math.round(points * (isKnife(i) ? 1 : ZONE_MULT[zone]))
-    // нож в спину — сразу насмерть
-    if (isKnife(i)) {
-      const dx = this.x - pose.x,
-        dz = this.z - pose.z,
-        d = Math.hypot(dx, dz) || 1
-      if ((-Math.sin(pose.yaw) * dx - Math.cos(pose.yaw) * dz) / d < -0.35) {
-        zone = "back"
-        dmg = 150
-      }
-    }
-    const was = q.hp
-    if (zone === "head") this.heads++
-    this.zone = zone
-    this.hits++
-    this.hitTo = q.id
-    this.hitDmg = dmg
-    q.hp = Math.max(0, q.hp - dmg)
-    q.lastBy = this.id
-    return { q, dmg, zone, was }
+    return out
   }
   state() {
     return {
@@ -465,6 +520,11 @@ export class Player {
       name: this.name,
       zone: this.zone || "",
       nades: this.nades,
+      money: this.money,
+      primary: this.primary,
+      secondary: this.secondary,
+      knife: this.knife,
+      armor: this.armor ? (this.helmet ? 2 : 1) : 0,
       blind: this.blindSeq ? [this.blindSeq, +this.blindAmt.toFixed(2), +this.blindDur.toFixed(2)] : null,
     }
   }
@@ -475,6 +535,7 @@ export class Room {
     this.cfg = normConfig(cfg)
     this.players = new Array(MAX_PLAYERS).fill(null)
     this.teams = [0, 0] // раунды или убийства команд
+    this.lossStreak = [0, 0] // поражения подряд — растёт утешительная выплата
     this.start = 0
     this.winner = -1 // команда (раунды, командный бой) или id игрока (каждый за себя); -2 — ничья
     this.round = 1
@@ -518,12 +579,13 @@ export class Room {
     if (this.events.length > 16) this.events.shift()
   }
   // расставляем всех по точкам своей команды
-  place(p) {
+  place(p, keep = false) {
     const mates = this.list.filter((q) => q.side === p.side)
-    p.reset(Math.max(0, mates.indexOf(p)))
+    p.reset(Math.max(0, mates.indexOf(p)), keep)
   }
-  resetAll() {
-    for (const p of this.list) this.place(p)
+  // keep — выжившие сохраняют оружие (новый раунд)
+  resetAll(keep = false) {
+    for (const p of this.list) this.place(p, keep && p.hp > 0 && !p.spec)
     this.nadesInAir = []
     this.smokes = []
   }
@@ -531,8 +593,10 @@ export class Room {
     for (const p of this.list) {
       p.score = 0
       p.deaths = 0
+      p.money = MONEY.start
     }
     this.teams = [0, 0]
+    this.lossStreak = [0, 0]
     this.resetAll()
     this.winner = -1
     this.round++
@@ -646,10 +710,10 @@ export class Room {
     return this.viable() && now >= this.start && this.winner === -1
   }
   // новый игрок; slot — номер места (по умолчанию первое свободное)
-  join(side, skin, name, now, slot = this.players[side] ? this.free() : side) {
+  join(side, skin, name, now, slot = this.players[side] ? this.free() : side, knife = 2) {
     if (slot < 0 || slot >= MAX_PLAYERS) return null
     const was = this.viable(),
-      p = new Player(side, skin, name, slot)
+      p = new Player(side, skin, name, slot, knife)
     p.cfg = this.cfg
     this.players[slot] = p
     this.place(p)
@@ -718,9 +782,56 @@ export class Room {
     a.yaw = best[2]
     a.life = (a.life || 0) + 1
   }
+  get eco() {
+    return this.cfg.mode === "rounds" && this.viable()
+  }
+  // сколько секунд ещё можно покупать (−1 — без экономики, покупки всегда и бесплатно)
+  buyLeft(now) {
+    if (!this.eco) return -1
+    if (this.winner !== -1) return 0
+    return Math.max(0, this.start + MONEY.buyTime - now)
+  }
+  buy(p, id, now) {
+    if (p.hp <= 0) return
+    const left = this.buyLeft(now),
+      free = left < 0
+    if (!free && left <= 0) return
+    const allow = ARMS[this.cfg.arms],
+      gear = GEAR.find((g) => g.id === id),
+      w = ARSENAL[id]
+    let price = gear ? gear.price : w ? w.price : -1
+    if (price < 0 || (w && (!allow.includes(id) || isKnife(id)))) return
+    if (gear) {
+      if (id === 100 && p.armor) return
+      if (id === 101) {
+        if (p.armor && p.helmet) return
+        if (p.armor) price = 350 // шлем к уже купленному жилету
+      }
+      if ((id === 102 || id === 103) && (!this.cfg.nades || p.nades[id - 102] >= 1)) return
+    }
+    if (free) price = 0
+    if (p.money < price) return
+    p.money -= price
+    if (w) {
+      if (isPrimary(id)) p.primary = id
+      else if (isPistol(id)) p.secondary = id
+      p.ammo[id] = STATS[id][2]
+      p.weapon = id
+      p.reload = 0
+      p.delay = Math.max(p.delay, now + 0.35)
+    } else if (id === 100) p.armor = 1
+    else if (id === 101) p.armor = p.helmet = 1
+    else p.nades[id - 102]++
+    this.event({ k: "buy", id: p.id, item: id })
+  }
+  pay(p, sum) {
+    p.money = Math.max(0, Math.min(MONEY.max, p.money + sum))
+  }
   kill(a, q, now) {
     a.score++
     q.deaths++
+    // награда за убийство
+    if (this.cfg.mode === "rounds") this.pay(a, ARSENAL[a.weapon]?.reward ?? 300)
     this.event({ k: "kill", by: a.id, to: q.id, w: a.weapon, head: a.zone === "head" ? 1 : 0 })
     if (this.cfg.mode === "rounds") return
     q.respawnAt = now + 1.6
@@ -752,7 +863,7 @@ export class Room {
         // пауза после раунда кончилась
         if (this.matchOver() || this.cfg.mode !== "rounds") this.restart(now, 3)
         else {
-          this.resetAll()
+          this.resetAll(true)
           this.winner = -1
           this.round++
           this.start = now + 2
@@ -767,8 +878,7 @@ export class Room {
           ;[order[i], order[j]] = [order[j], order[i]]
         }
         for (const a of order) {
-          const r = a.shoot(this.foes(a), now, this.rand)
-          if (r && r.was > 0 && r.q.hp <= 0) this.kill(a, r.q, now)
+          for (const h of a.shoot(this.foes(a), now, this.rand) || []) if (h.was > 0 && h.q.hp <= 0) this.kill(a, h.q, now)
           if (this.winner !== -1) break
         }
         if (this.cfg.mode === "rounds" && this.winner === -1) {
@@ -777,6 +887,16 @@ export class Room {
             const w = alive[0] ? 0 : alive[1] ? 1 : -2
             this.winner = w
             if (w >= 0) this.teams[w]++
+            // деньги за раунд: победителям больше, проигравшим — утешительные, растут с серией поражений
+            for (const p of ps) {
+              if (w === -2) this.pay(p, MONEY.loss)
+              else if (p.side === w) this.pay(p, MONEY.win)
+              else this.pay(p, Math.min(MONEY.lossMax, MONEY.loss + MONEY.lossStep * this.lossStreak[p.side]))
+            }
+            if (w >= 0) {
+              this.lossStreak[w] = 0
+              this.lossStreak[1 - w] = Math.min(4, this.lossStreak[1 - w] + 1)
+            }
             this.start = now + (w >= 0 && this.teams[w] >= this.cfg.win ? 5 : 2.5)
           }
         }
@@ -793,6 +913,7 @@ export class Room {
       n: this.tickNo,
       players: this.players.map((a) => (a ? a.state() : null)),
       teams: this.teams,
+      buy: +this.buyLeft(now).toFixed(1),
       wait: Math.max(0, Math.ceil(this.start - now)),
       winner: this.winner,
       round: this.round,

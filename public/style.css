@@ -1362,3 +1362,137 @@ body.coarse #look {
 #zoneEdit i[data-edge="y1"] {
   bottom: -7px;
 }
+
+/* ---------- закупка */
+#money {
+  left: calc(var(--safe-l) + 8px);
+  bottom: calc(var(--vh, 1vh) * 13 + 34px);
+  font-family: "Russo One", sans-serif;
+  font-size: 20px;
+  color: #8dff8a;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+}
+#money.up {
+  animation: moneyUp 0.6s ease-out;
+}
+@keyframes moneyUp {
+  30% {
+    transform: scale(1.25);
+    color: #d6ffcf;
+  }
+}
+#shopBtn {
+  left: 50%;
+  transform: translateX(-50%);
+  top: calc(var(--top-safe) + 56px);
+  height: 38px;
+  padding: 0 16px;
+  background: linear-gradient(135deg, #ffc94a, #ff9d1c) !important;
+  color: #1a1206;
+  font-weight: 700;
+  border: none;
+  border-radius: 19px;
+  z-index: 4;
+}
+#shop {
+  position: absolute;
+  inset: calc(var(--top-safe) + 8px) calc(var(--safe-r, 12px) + 8px) 8px calc(var(--safe-l) + 8px);
+  background: rgba(8, 14, 24, 0.93);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  padding: 10px 14px;
+  touch-action: pan-x pan-y;
+}
+#shop[hidden] {
+  display: none;
+}
+#shop .head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 8px;
+}
+#shop .head b {
+  font-family: "Russo One", sans-serif;
+  letter-spacing: 0.15em;
+}
+#shopMoney {
+  font-family: "Russo One", sans-serif;
+  color: #8dff8a;
+  font-size: 20px;
+}
+#shopLeft {
+  opacity: 0.7;
+  flex: 1;
+}
+#shopClose {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+}
+#shopCats {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  overflow: auto;
+  flex: 1;
+  touch-action: pan-x pan-y;
+}
+#shopCats section h4 {
+  margin: 0 0 6px;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: var(--gold);
+  font-weight: 600;
+}
+#shopCats button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  margin-bottom: 6px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.2;
+  touch-action: manipulation;
+}
+#shopCats button small {
+  color: #8dff8a;
+  font-size: 12px;
+}
+#shopCats button.own {
+  border-color: var(--gold);
+  box-shadow: inset 0 0 0 1px var(--gold);
+}
+#shopCats button.no {
+  opacity: 0.38;
+}
+#shopCats button.no small {
+  color: #ff8a7a;
+}
+body.short #shopCats {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+/* разделы закупки — обычные колонки, не панель главного меню */
+#shopCats section,
+body.short #shopCats section {
+  position: static;
+  left: auto;
+  bottom: auto;
+  width: auto;
+  display: block;
+  font-size: 13px;
+  padding: 0;
+  margin: 0;
+  background: none;
+  border: none;
+  transform: none;
+}

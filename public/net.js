@@ -39,7 +39,7 @@ function peerError(e) {
 }
 
 // Хост: создаёт комнату, держит правила, рассылает состояние всем гостям (до 5).
-export function host({ side, skin, name, code: wanted, config, onState, onEvent }) {
+export function host({ side, skin, name, knife, code: wanted, config, onState, onEvent }) {
   let peer,
     timer = null,
     closed = false,
@@ -99,7 +99,7 @@ export function host({ side, skin, name, code: wanted, config, onState, onEvent 
     peer = new window.Peer(PREFIX + code, { config: ICE, debug: 0 })
     peer.on("open", () => {
       if (closed) return
-      if (!me) me = room.join(side, skin, name, now(), 0)
+      if (!me) me = room.join(side, skin, name, now(), 0, knife)
       // хост видит гостей с задержкой плавности 0.11 с
       me.lag = 0.11
       api.id = me.id
@@ -141,7 +141,7 @@ export function host({ side, skin, name, code: wanted, config, onState, onEvent 
               setTimeout(() => c.close(), 300)
               return
             }
-            const p = room.join(room.pickSide(m.side | 0), (m.skin | 0) % 6, String(m.name || "").slice(0, 16), now(), slot)
+            const p = room.join(room.pickSide(m.side | 0), (m.skin | 0) % 6, String(m.name || "").slice(0, 16), now(), slot, m.knife | 0)
             byPid.set(pid, p.id)
             conns.set(c, p.id)
             c._lastN = 0
@@ -228,7 +228,7 @@ function playerId() {
 }
 
 // Гость: подключается к хосту по коду комнаты.
-export function join({ code, side, skin, name, pid: fixedPid, onState, onEvent }) {
+export function join({ code, side, skin, name, knife, pid: fixedPid, onState, onEvent }) {
   let peer,
     conn,
     closed = false,
@@ -286,7 +286,7 @@ export function join({ code, side, skin, name, pid: fixedPid, onState, onEvent }
     }, 12000)
     c.on("open", () => {
       clearTimeout(fail)
-      const hello = () => c.open && c.send({ t: "hello", side, skin, name, pid, rejoin: welcomed })
+      const hello = () => c.open && c.send({ t: "hello", side, skin, name, knife, pid, rejoin: welcomed })
       hello()
       clearInterval(helloTimer)
       helloTimer = setInterval(() => (welcomed && retry === 0 ? clearInterval(helloTimer) : hello()), 1000)

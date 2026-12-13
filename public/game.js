@@ -7,7 +7,7 @@ import { loadWeapons } from "./weapons.js"
 import { effects, viewFlash, SmokeCloud, grenadeMesh } from "./effects.js"
 import { sound } from "./audio.js"
 import { Post } from "./post.js"
-import { ARMS, normConfig, expandMap, clear3, setWalls, slide, STATS, isKnife, speedOf, EYE, CROUCH_EYE, LEAN, eyeOf, clear as lineClear, WIN, spreadOf, bloomStep, coolBloom } from "./sim.js"
+import { ARMS, normConfig, expandMap, clear3, setWalls, slide, STATS, isKnife, speedOf, EYE, CROUCH_EYE, LEAN, eyeOf, clear as lineClear, WIN, spreadOf, bloomStep, coolBloom, ARSENAL, SHOP, GEAR, MONEY } from "./sim.js"
 import { host, join, ticker } from "./net.js"
 
 const $ = (id) => document.getElementById(id),
@@ -216,11 +216,15 @@ let Q = 1,
   FOV = 72,
   frameNo = 0,
   lastGap = -1,
+  lastAimOff = 0,
   lastFog = -1,
   lastBlind = -1
 let cfg = normConfig()
-// отдача: прицел уходит вверх и в стороны, после очереди возвращается
-const recoil = { p: 0, y: 0, n: 0, last: 0, bloom: 0, rezoom: 0 }
+// отдача: пули уходят вверх и в стороны по рисунку ствола, после очереди возвращаются.
+// Экран при этом почти стоит на месте (VIEW_KICK — доля отдачи, видимая камере).
+const recoil = { p: 0, y: 0, n: 0, last: 0, bloom: 0, rezoom: 0 },
+  VIEW_KICK = 0.15,
+  RECOIL_SCALE = 0.6
 function kickView(w) {
   if (isKnife(w)) return
   const now = performance.now()
@@ -249,13 +253,13 @@ function kickView(w) {
     v = { 4: 0.055, 5: 0.022, 6: 0.042, 7: 0.014, 8: 0.02, 9: 0.065 }[w] || 0.03
     h = (Math.random() - 0.5) * v * 0.4
   }
-  const k = (zoom ? 0.8 : 1) * (me.crouch ? 0.85 : 1)
+  const k = RECOIL_SCALE * (zoom ? 0.8 : 1) * (me.crouch ? 0.85 : 1)
   recoil.p = Math.min(0.34, recoil.p + v * k)
   recoil.y += h * k
 }
 const TEAM_NAME = ["ПРИЛИВ", "ИСКРА"],
   TEAM_COLOR = ["#8fe6ff", "#ffb48a"],
-  GUN_NAME = ["AK", "AWP", "M9", "Бабочка", "Deagle", "Compact", "Heavy", "Silent", "Competition", "Revolver", "Machine"]
+  GUN_NAME = ARSENAL.map((w) => w.name)
 const enemyOf = (p) => p && p.id !== myId && (cfg.mode === "dm" || p.side !== side)
 function viableNow(s) {
   const ps = s.players.filter(Boolean)
@@ -264,13 +268,22 @@ function viableNow(s) {
 function readConfig() {
   return normConfig({ mode: $("cfgMode").value, arms: $("cfgArms").value, win: +$("cfgWin").value, nades: $("cfgNades").checked })
 }
-// показываем в панели только разрешённое режимом оружие
+// панель оружия: основное, пистолет, нож, дымовая, слеповая — что есть у игрока
 function applyArms() {
-  const allow = ARMS[cfg.arms] || ARMS.all
-  ;[...$("inventory").children].forEach((b, k) => {
-    const w = k === 4 ? 4 : k
-    b.hidden = k < 5 ? !(k === 4 ? allow.some((x) => x >= 4) : allow.includes(w)) : !cfg.nades
-  })
+  updateSlots(state?.players[myId])
+}
+function updateSlots(mine) {
+  const b = [...$("inventory").children]
+  if (!mine || b.length < 5) return
+  const label = (el, t) => el.firstChild?.nodeType === 3 ? (el.firstChild.textContent = t) : (el.textContent = t)
+  label(b[0], mine.primary >= 0 ? ARSENAL[mine.primary].name : "")
+  b[0].hidden = !(mine.primary >= 0)
+  label(b[1], mine.secondary >= 0 ? ARSENAL[mine.secondary].name : "")
+  b[1].hidden = !(mine.secondary >= 0)
+  label(b[2], ARSENAL[mine.knife ?? 2].name)
+  b[3].hidden = !cfg.nades || !(mine.nades?.[0] > 0)
+  b[4].hidden = !cfg.nades || !(mine.nades?.[1] > 0)
+  markSlot()
 }
 const nadeN = [0, 0],
   smokeClouds = new Map(),
@@ -545,6 +558,7 @@ function showcase() {
 }
 buttons("picks", names.slice(0, 4), (i) => {
   choice = i
+  if (i === 2 || i === 3) localStorage.knife = i // нож, с которым выходишь в бой
   showcase()
 })
 buttons(
@@ -554,7 +568,7 @@ buttons(
     skin = i
     localStorage.skin = i
     showcase()
-    if (inGame) equip(gun === 4 + selected ? 4 : Math.min(gun, 4), true)
+    if (inGame) equip(gun, true)
   },
 )
 ;[...$("swatches").children].forEach((b, i) => {
@@ -595,8 +609,8 @@ $("pistol").onchange = () => {
   showcase()
 }
 $("picks").append($("pistol"))
-buttons("inventory", [...names, "Дым", "Слеп"], (i) => equip(i))
-;[...$("inventory").children].slice(5).forEach((b) => {
+buttons("inventory", ["", "", "Нож", "Дым", "Слеп"], (n) => equipSlot(n))
+;[...$("inventory").children].slice(3).forEach((b) => {
   b.classList.add("nade")
   b.append(document.createElement("i"))
 })
@@ -617,31 +631,37 @@ $("name").oninput = () => (localStorage.name = $("name").value.trim())
 let nadeSel = -1,
   throwT = -1,
   prevGun = 0
+// граната в руку: 0 — дымовая, 1 — слеповая
+function selectNade(t) {
+  const mine = state?.players[myId]
+  if (!mine || !(mine.nades?.[t] > 0) || throwT >= 0) return
+  nadeSel = t
+  zoom = false
+  $("zoom").classList.remove("on")
+  markSlot()
+  vm.setWeapon("g" + t, skin, side)
+  sound.pin()
+  $("gunName").textContent = t ? "Слеповая" : "Дымовая"
+  $("ammoNum").textContent = mine.nades[t]
+  $("ammoMax").textContent = ""
+}
+const bestGun = (m) => (m.primary >= 0 ? m.primary : m.secondary >= 0 ? m.secondary : m.knife ?? 2)
+const owns = (m, i) => !!m && (isKnife(i) || i === m.primary || i === m.secondary)
+function markSlot() {
+  const m = state?.players[myId]
+  active("inventory", nadeSel >= 0 ? 3 + nadeSel : !m ? -1 : gun === m.primary ? 0 : gun === m.secondary ? 1 : isKnife(gun) ? 2 : -1)
+}
+// слот панели: 0 основное, 1 пистолет, 2 нож, 3 дымовая, 4 слеповая
+function equipSlot(n) {
+  const m = state?.players[myId]
+  if (!m) return
+  if (n >= 3) return selectNade(n - 3)
+  const id = n === 0 ? m.primary : n === 1 ? m.secondary : m.knife ?? 2
+  if (id == null || id < 0) return
+  equip(id)
+}
 function equip(i, force = false) {
-  // 5 — дымовая, 6 — слеповая: граната в руку
-  if (i === 5 || i === 6) {
-    const t = i - 5,
-      mine = state?.players[myId]
-    if (!mine || !(mine.nades?.[t] > 0) || throwT >= 0) return
-    nadeSel = t
-    zoom = false
-    $("zoom").classList.remove("on")
-    active("inventory", i)
-    vm.setWeapon("g" + t, skin, side)
-    sound.pin()
-    $("gunName").textContent = t ? "Слеповая" : "Дымовая"
-    $("ammoNum").textContent = mine.nades[t]
-    $("ammoMax").textContent = ""
-    return
-  }
   if (throwT >= 0) return
-  if (i === 4) i += selected
-  // режим матча может запрещать оружие
-  const allow = ARMS[cfg.arms] || ARMS.all
-  if (!allow.includes(i)) {
-    if (!force) return
-    i = allow[0] === 4 ? 4 + selected : allow[0]
-  }
   // то же оружие ещё раз — осмотр (трюки ножом, показать скин)
   if (i === gun && !force && nadeSel < 0) {
     vm.inspect()
@@ -651,11 +671,95 @@ function equip(i, force = false) {
   gun = i
   zoom = false
   $("zoom").classList.remove("on")
-  active("inventory", Math.min(4, i))
+  markSlot()
   vm.setWeapon(i, skin, side)
   if (!force) sound.draw(isKnife(i), i)
-  $("gunName").textContent = i >= 4 ? pistols[i - 4] : names[i]
+  $("gunName").textContent = ARSENAL[i]?.name || ""
   $("aim").classList.toggle("knife", isKnife(i))
+}
+
+// ---------- закупка
+let buyN = 0,
+  buyQ = [],
+  buyCur = null
+function floatMoney(sum) {
+  const el = document.createElement("div")
+  el.className = "dmg"
+  el.style.color = "#8dff8a"
+  el.style.left = "calc(var(--safe-l) + 60px)"
+  el.textContent = "+$" + sum
+  el.style.position = "absolute"
+  el.style.bottom = "calc(var(--vh, 1vh) * 13 + 60px)"
+  el.style.transition = "transform 1.2s, opacity 1.2s"
+  $("game").append(el)
+  requestAnimationFrame(() => {
+    el.style.transform = "translateY(-40px)"
+    el.style.opacity = 0
+  })
+  setTimeout(() => el.remove(), 1300)
+}
+function buildShop() {
+  const box = $("shopCats")
+  box.innerHTML = ""
+  for (const [title, list] of SHOP) {
+    const sec = document.createElement("section"),
+      h = document.createElement("h4")
+    h.textContent = title
+    sec.append(h)
+    for (const id of list) {
+      const it = ARSENAL[id] || GEAR.find((g) => g.id === id),
+        b = document.createElement("button")
+      b.type = "button"
+      b.dataset.id = id
+      b.innerHTML = "<span></span><small></small>"
+      b.firstChild.textContent = it.name
+      press(b, () => {
+        if (b.classList.contains("no")) return
+        buyQ.push(id)
+        sound.hitmark?.(false)
+        haptic("light")
+      })
+      sec.append(b)
+    }
+    box.append(sec)
+  }
+}
+buildShop()
+function canBuy() {
+  return !!state && (state.buy === -1 || state.buy > 0) && (state.players[myId]?.hp || 0) > 0
+}
+function toggleShop(force) {
+  const open = force ?? $("shop").hidden
+  if (open && !canBuy()) return
+  $("shop").hidden = !open
+  if (open) {
+    resetInput()
+    refreshShop()
+  }
+}
+$("shopBtn").onclick = () => toggleShop()
+$("shopClose").onclick = () => toggleShop(false)
+// цены, деньги, что уже есть, что запрещено режимом
+function refreshShop() {
+  const m = state?.players[myId]
+  if (!m) return
+  const free = state.buy === -1,
+    allow = ARMS[cfg.arms] || ARMS.all
+  $("shopMoney").textContent = free ? "бесплатно" : "$ " + m.money
+  $("shopLeft").textContent = free ? "в этом режиме всё бесплатно" : state.buy > 0 ? "осталось " + Math.ceil(state.buy) + " с" : "закупка закрыта"
+  for (const b of $("shopCats").querySelectorAll("button")) {
+    const id = +b.dataset.id,
+      w = ARSENAL[id],
+      g = GEAR.find((x) => x.id === id),
+      own = w ? m.primary === id || m.secondary === id : (id === 100 && m.armor >= 1) || (id === 101 && m.armor === 2) || (id === 102 && m.nades?.[0] > 0) || (id === 103 && m.nades?.[1] > 0)
+    let price = w ? w.price : g.price
+    if (id === 101 && m.armor === 1) price = 350
+    const banned = (w && !allow.includes(id)) || (!w && id >= 102 && !cfg.nades),
+      poor = !free && m.money < price
+    b.querySelector("small").textContent = banned ? "запрещено режимом" : own ? "есть" : free ? "$0" : "$" + price
+    b.classList.toggle("own", own)
+    b.classList.toggle("no", banned || own || poor)
+  }
 }
 
 // ---------- сеть
@@ -674,6 +778,7 @@ function connect(room) {
   const opts = {
     side,
     skin,
+    knife: Number(localStorage.knife || 2),
     name: myName(),
     code: room,
     config: readConfig(),
@@ -723,7 +828,7 @@ function enterGame() {
   $("wait").dataset.closed = "0"
   $("wait").hidden = !net?.isHost
   $("net").hidden = true
-  equip(0, true)
+  equip(Number(localStorage.knife || 2), true)
   vm.t.draw = 0
   clearOthers()
   $("feed").innerHTML = ""
@@ -1040,7 +1145,7 @@ function onShot(id, p, target) {
   if (mine) {
     vm.shoot()
     kickView(w)
-    camKick = Math.min(1.4, camKick + (w === 1 ? 1.4 : knife ? 0.2 : zoom ? 0.3 : 0.55))
+    camKick = Math.min(1, camKick + (ARSENAL[w]?.kind === "sniper" ? 1 : knife ? 0.2 : zoom ? 0.2 : 0.35))
     sound.shot(w, 0.85, 0, 0)
     if (!knife) {
       vflash.visible = true
@@ -1159,6 +1264,21 @@ function onState(s) {
     cfg = s.cfg
     applyArms()
   }
+  // снаряжение изменилось: купил, потерял, новый раунд
+  if (!old || old.primary !== mine.primary || old.secondary !== mine.secondary || old.knife !== mine.knife || String(old.nades) !== String(mine.nades)) {
+    updateSlots(mine)
+    // только что купил оружие — сразу в руки
+    if (old && (mine.primary !== old.primary || mine.secondary !== old.secondary) && owns(mine, mine.weapon) && mine.weapon !== gun) equip(mine.weapon, true)
+  }
+  if (nadeSel < 0 && throwT < 0 && !owns(mine, gun)) equip(bestGun(mine), true)
+  // деньги
+  if (old && mine.money > old.money) {
+    const el = $("money")
+    el.classList.remove("up")
+    void el.offsetWidth
+    el.classList.add("up")
+    if (mine.money - old.money >= 100) floatMoney(mine.money - old.money)
+  }
   // остальные бойцы: появились, ушли, двигаются
   for (const p of s.players) {
     if (!p || p.id === myId) continue
@@ -1195,7 +1315,7 @@ function onState(s) {
     look.pitch = 0
     resetInput()
     nadeSel = -1
-    equip(ARMS[cfg.arms][0], true)
+    equip(bestGun(mine), true)
     vm.t.draw = 0
     specId = -1
     if (newRound || !old) for (const o of others.values()) if (o.ch) o.ch.first = true
@@ -1381,7 +1501,7 @@ function syncNades(s) {
 // бросок: замах → граната вылетает → снова оружие
 function throwNade(type) {
   if (type !== undefined && nadeSel !== type) {
-    equip(5 + type)
+    selectNade(type)
     if (nadeSel !== type) return
     setTimeout(() => throwNade(), 250)
     return
@@ -1436,7 +1556,7 @@ function pips(id, n) {
   ;[...el.children].forEach((p, i) => p.classList.toggle("on", id === "p0" ? i < n : W - 1 - i < n))
 }
 function hud(s, mine, live) {
-  ;[...$("inventory").children].slice(5).forEach((el, k) => {
+  ;[...$("inventory").children].slice(3).forEach((el, k) => {
     const n = mine.nades?.[k] ?? 0
     let i = el.querySelector("i")
     if (!i) {
@@ -1467,6 +1587,16 @@ function hud(s, mine, live) {
     setText("n1", dots(1) + " " + TEAM_NAME[1])
   }
   setText("round", !live ? "РАЗМИНКА · " + ps.length + "/6" : ffa ? "КАЖДЫЙ ЗА СЕБЯ" : cfg.mode === "tdm" ? "КОМАНДНЫЙ БОЙ" : "РАУНД " + roundNo(s))
+  const eco = s.buy !== -1 && cfg.mode === "rounds" && live
+  $("money").hidden = !eco
+  if (eco) setText("money", "$ " + mine.money)
+  const buyable = canBuy()
+  $("shopBtn").hidden = !buyable || !$("shop").hidden
+  if (buyable) setText("shopTime", s.buy > 0 ? Math.ceil(s.buy) + " с" : "")
+  if (!$("shop").hidden) {
+    if (!buyable) $("shop").hidden = true
+    else refreshShop()
+  }
   setText("hpNum", mine.hp)
   $("hpBar").style.width = mine.hp + "%"
   $("hp").classList.toggle("low", mine.hp <= 30)
@@ -1580,6 +1710,14 @@ const begin = (e) => {
   const pp = P(e)
   lastPoint.set(e.pointerId, [pp.x, pp.y])
 }
+function shootLooks() {
+  if (!document.body.classList.contains("coarse")) return true
+  const c = centerOf($("shoot")),
+    z = lookZone(),
+    x = (c.x / W()) * 100,
+    y = (c.y / H()) * 100
+  return x >= z.x0 && x <= z.x1 && y >= z.y0 && y <= z.y1
+}
 function turn(dx, dy) {
   const f = val("sens") * 0.00085 * (zoom ? (gun === 1 ? 0.3 : 0.6) : 1)
   look.yaw -= dx * f
@@ -1616,7 +1754,8 @@ touch(
     if (nadeSel >= 0) throwNade()
     $("shoot").classList.add("on")
   },
-  drag,
+  // кнопка огня поворачивает камеру, только если она стоит в зоне обзора
+  (e) => shootLooks() && drag(e),
   () => {
     fire = false
     $("shoot").classList.remove("on")
@@ -1661,7 +1800,8 @@ window.addEventListener("keydown", (e) => {
     jumpReq = true
     e.preventDefault()
   }
-  if (+e.key > 0 && +e.key <= 7) equip(+e.key - 1)
+  if (+e.key >= 1 && +e.key <= 5) equipSlot(+e.key - 1)
+  if (e.code === "KeyB") toggleShop()
   if (e.code === "KeyF" && nadeSel >= 0) throwNade()
 })
 window.addEventListener("keyup", (e) => {
@@ -1744,11 +1884,19 @@ ticker(() => {
     smokeN: nadeN[0],
     flashN: nadeN[1],
     ts: Math.round(performance.now()),
-    fire: nadeSel < 0 && (fire || !!keys.KeyF || performance.now() < pulse),
+    fire: nadeSel < 0 && $("shop").hidden && (fire || !!keys.KeyF || performance.now() < pulse),
     reload: reloadSeq,
+    ...buyPacket(),
     round,
   })
 }, 30)
+
+// заказ из магазина: каждый шлём ~0.15 с (пакеты могут теряться), потом следующий
+function buyPacket() {
+  const now = performance.now()
+  if ((!buyCur || now - buyCur.t > 150) && buyQ.length) buyCur = { id: buyQ.shift(), n: ++buyN, t: now }
+  return buyCur ? { buy: buyCur.id, buyN: buyCur.n } : {}
+}
 
 // ---------- радар
 const radar = $("radar").getContext("2d")
@@ -1930,8 +2078,8 @@ function frame(t) {
       if (gun === 1 && alive && nadeSel < 0) zoom = true
     }
     cam.rotation.set(
-      look.pitch + recoil.p + camKick * 0.012 + (alive ? 0 : 0.25),
-      look.yaw + recoil.y + (Math.random() - 0.5) * shake * 0.03,
+      look.pitch + recoil.p * VIEW_KICK + camKick * 0.006 + (alive ? 0 : 0.25),
+      look.yaw + recoil.y * VIEW_KICK + (Math.random() - 0.5) * shake * 0.03,
       (moving ? Math.sin(t * 0.00525) * 0.006 : alive ? 0 : 0.35) - me.lean * 0.16,
     )
     if (zoom && !isKnife(gun) && alive) {
@@ -2037,6 +2185,17 @@ function frame(t) {
     if (gap !== lastGap) {
       lastGap = gap
       document.body.style.setProperty("--gap", gap + "px")
+    }
+    // перекрестие показывает, куда летят пули с учётом отдачи
+    {
+      const f = (H() / 2) / Math.tan((cam.fov * Math.PI) / 360),
+        ay = Math.round(-Math.tan(recoil.p * (1 - VIEW_KICK)) * f),
+        ax = Math.round(-Math.tan(recoil.y * (1 - VIEW_KICK)) * f),
+        key = ax * 10000 + ay
+      if (key !== lastAimOff) {
+        lastAimOff = key
+        $("aim").style.translate = ax + "px " + ay + "px"
+      }
     }
     // в прицеле (красная точка, мушка) перекрестие не нужно
     $("aim").classList.toggle("hidden", scope > 0 || !alive || !!watch || (vm.t.ads > 0.6 && !isKnife(gun)))
