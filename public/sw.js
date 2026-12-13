@@ -1,5 +1,5 @@
 // Офлайн-кэш PWA. При изменении файлов игры увеличивай VERSION.
-const VERSION = "sirocco-a427643b6b"
+const VERSION = "sirocco-48fb068e57"
 const FILES = [
   "./",
   "180.png",
@@ -15,6 +15,7 @@ const FILES = [
   "art/07_Gloves.jpg",
   "art/10_Sidearms.jpg",
   "assets/arms.glb",
+  "assets/logo.jpg",
   "assets/models/barrel_03.glb",
   "assets/models/ceramic_vase_01.glb",
   "assets/models/ceramic_vase_02.glb",
@@ -27,6 +28,8 @@ const FILES = [
   "assets/sky.hdr",
   "assets/sky.jpg",
   "assets/soldier.glb",
+  "assets/splash.jpg",
+  "assets/splash.webp",
   "assets/tex/blue_painted_planks/d.webp",
   "assets/tex/blue_painted_planks/n.webp",
   "assets/tex/blue_painted_planks/r.webp",

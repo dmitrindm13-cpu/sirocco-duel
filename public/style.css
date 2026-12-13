@@ -1509,3 +1509,27 @@ dialog .ver button {
   margin-left: auto;
   height: 34px;
 }
+
+/* ---------- заставка загрузки */
+#loader {
+  background: #0d0805 url("assets/splash.jpg") center / contain no-repeat;
+  align-content: end;
+  padding-bottom: calc(var(--vh, 1vh) * 9);
+}
+#loader .logo {
+  display: none;
+}
+#loader .bar {
+  width: min(420px, calc(50 * var(--vw, 1vw)));
+  height: 7px;
+  background: rgba(0, 0, 0, 0.55);
+  box-shadow: 0 0 0 1px rgba(255, 150, 60, 0.35);
+}
+#loader #loadBar {
+  background: linear-gradient(90deg, #ff6a1a, #ffb627);
+}
+#loader small {
+  color: #ffd9b8;
+  text-shadow: 0 2px 8px #000;
+  letter-spacing: 0.08em;
+}
