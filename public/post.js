@@ -122,8 +122,41 @@ void main(){
     this.r.setRenderTarget(target)
     this.r.render(this.scene, this.cam)
   }
+  // свечение считаем по городу; оружие в руках рисуется после — оно не светится ореолом
+  bloomPass() {
+    this.bloomDone = true
+    if (this.skipBloom) return
+    const { a, b, c, d, bright, blur } = this
+    bright.uniforms.tex.value = this.main.texture
+    bright.uniforms.texel.value.set(1 / this.w, 1 / this.h)
+    this.pass(bright, a)
+    blur.uniforms.tex.value = a.texture
+    blur.uniforms.dir.value.set(1 / a.width, 0)
+    this.pass(blur, b)
+    blur.uniforms.tex.value = b.texture
+    blur.uniforms.dir.value.set(0, 1 / a.height)
+    this.pass(blur, a)
+    blur.uniforms.tex.value = a.texture
+    blur.uniforms.dir.value.set(2 / c.width, 0)
+    this.pass(blur, c)
+    blur.uniforms.tex.value = c.texture
+    blur.uniforms.dir.value.set(0, 2 / c.height)
+    this.pass(blur, d)
+    // дальше рисуем в тот же кадр (руки и оружие)
+    this.r.setRenderTarget(this.main)
+  }
   end() {
     const { a, b, c, d, bright, blur } = this
+    if (this.bloomDone) {
+      this.bloomDone = false
+      const f = this.final.uniforms
+      f.tex.value = this.main.texture
+      f.bloomA.value = a.texture
+      f.bloomB.value = d.texture
+      if (this.skipBloom) f.bloom.value = 0
+      this.pass(this.final, null)
+      return
+    }
     // слабое устройство: без свечения — только итоговый проход (цвет, виньетка, прицел)
     if (this.skipBloom) {
       const f = this.final.uniforms

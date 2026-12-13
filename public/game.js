@@ -1276,7 +1276,8 @@ function onShot(id, p, target) {
       flashLight.position.set(me.x, EYE + 0.1, me.z).addScaledVector(dir, 0.8)
       flashLight.intensity = 14
       // трассер из точки чуть справа-снизу от камеры
-      if (end && Math.random() < (w === 0 || w === 10 ? 0.5 : 1)) {
+      // трассер — только на дальних выстрелах: вблизи он выглядел бы светящейся палкой у лица
+      if (end && cam.position.distanceTo(end) > 6 && Math.random() < (w === 0 || w === 10 ? 0.5 : 1)) {
         const from = cam.position.clone().addScaledVector(dir, 0.7)
         from.addScaledVector(V(Math.cos(look.yaw), 0, -Math.sin(look.yaw)), 0.12).y -= 0.12
         fx.tracer(from, end)
@@ -2474,6 +2475,7 @@ function frame(t) {
   if (quality() > 0) {
     post.begin()
     renderer.render(world, cam)
+    post.bloomPass()
     renderer.clearDepth()
     renderer.render(overlay, handCam)
     post.end()

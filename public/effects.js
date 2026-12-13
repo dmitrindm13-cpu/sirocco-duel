@@ -172,7 +172,7 @@ export function effects(scene, overlay) {
   scene.add(glowP.points, smokeP.points)
 
   // трассеры
-  const tracerMat = new T.MeshBasicMaterial({ color: new T.Color(6, 4.2, 2), transparent: true, blending: T.AdditiveBlending, depthWrite: false })
+  const tracerMat = new T.MeshBasicMaterial({ color: new T.Color(2.2, 1.6, 0.8), transparent: true, blending: T.AdditiveBlending, depthWrite: false })
   const tracers = Array.from({ length: 8 }, () => {
     const m = new T.Mesh(new T.CylinderGeometry(0.012, 0.006, 1, 5, 1, true).rotateX(Math.PI / 2), tracerMat.clone())
     m.visible = false

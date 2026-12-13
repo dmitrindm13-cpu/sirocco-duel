@@ -58,6 +58,11 @@ function grid(boxes) {
       for (const [a, b, w, d, h] of at(x, z)) if (h > g && h <= y + STEP + 1e-3 && Math.abs(x - a) < w / 2 + 0.2 && Math.abs(z - b) < d / 2 + 0.2) g = h
       return g
     },
+    // точка внутри коробки на высоте y (для лучей обзора)
+    solid(x, z, y) {
+      for (const [a, b, w, d, h, y0 = 0] of at(x, z)) if (y >= y0 && y <= h && Math.abs(x - a) < w / 2 && Math.abs(z - b) < d / 2) return true
+      return false
+    },
     ceiling(x, z, y = 0) {
       let c = 99
       for (const [a, b, w, d, , y0 = 0] of at(x, z)) if (y0 > y + 1.0 && y0 < c && Math.abs(x - a) < w / 2 + 0.2 && Math.abs(z - b) < d / 2 + 0.2) c = y0
@@ -171,7 +176,7 @@ export function navMesh() {
     if (ny[id] > 2.9) up.push(id)
     else if (Math.abs(nz[id]) < 10) mid.push(id)
   }
-  NAV = { nx, nz, ny, adj, byCell, G, up, mid, all, reach }
+  NAV = { nx, nz, ny, adj, byCell, G, up, mid, all, reach, views: new Map(), windows: null }
   NAV_SRC = boxes
   return NAV
 }
@@ -194,6 +199,47 @@ function nearest(N, x, z, y) {
         }
       }
   return best
+}
+// ---------- обзор: насколько далеко видно из точки в направлении yaw (на уровне глаз)
+function openDist(G, x, z, y, yaw, max = 28) {
+  const sx = -Math.sin(yaw),
+    sz = -Math.cos(yaw),
+    ey = y + 1.5
+  for (let s = 0.5; s < max; s += 0.5) if (G.solid(x + sx * s, z + sz * s, ey) || Math.abs(x + sx * s) > 18 || Math.abs(z + sz * s) > 22) return s
+  return max
+}
+// куда «по умолчанию» смотреть: в сторону противника (в «каждый за себя» — к центру)
+function enemyYaw(room, p) {
+  if (room.ffa) return Math.atan2(p.x, p.z)
+  return p.side ? Math.PI : 0
+}
+// хорошая ли позиция: длинные линии обзора в сторону противника
+function viewScore(N, id, ey) {
+  const key = id * 8 + Math.round(((ey % (2 * Math.PI)) + 2 * Math.PI) / (Math.PI / 4)) % 8
+  if (N.views.has(key)) return N.views.get(key)
+  let s = 0
+  for (const o of [-0.7, -0.35, 0, 0.35, 0.7]) s += Math.min(25, openDist(N.G, N.nx[id], N.nz[id], N.ny[id], ey + o))
+  N.views.set(key, s / 5)
+  return s / 5
+}
+// места у окон второго этажа: оттуда видно далеко на улицу
+function windowSpots(N) {
+  if (N.windows) return N.windows
+  N.windows = []
+  for (const id of N.up) {
+    let best = 0,
+      by = 0
+    for (let k = 0; k < 16; k++) {
+      const yaw = (k / 16) * Math.PI * 2,
+        d = openDist(N.G, N.nx[id], N.nz[id], N.ny[id], yaw, 30)
+      if (d > best) {
+        best = d
+        by = yaw
+      }
+    }
+    if (best > 9) N.windows.push({ id, yaw: by, d: best })
+  }
+  return N.windows
 }
 // A* по клеткам; возвращает список узлов от старта до цели
 function findPath(N, from, to) {
@@ -334,8 +380,10 @@ class Brain {
     this.coverUntil = 0
     this.lastHp = 100
     // тактика на эту жизнь: часть ботов сначала занимает второй этаж у окна и держит его
-    this.camp = Math.random() < 0.3 + 0.2 * (LEVELS[this.mgr.level]?.smart || 0) ? 1 : 0
+    this.camp = Math.random() < 0.1 + 0.15 * (LEVELS[this.mgr.level]?.smart || 0) ? 1 : 0
     this.campUntil = 0
+    this.watch = null // куда смотреть, стоя на позиции
+    this.watchAt = 0
   }
   // ---- восприятие
   look(now, room) {
@@ -457,12 +505,34 @@ class Brain {
       this.burst = 0
       // нет цели: смотрим туда, где враг был, или по ходу движения
       const k = this.know && now - this.know.t < 8 ? this.know : null
-      if (k) {
-        aimYaw = Math.atan2(-(k.x - ex), -(k.z - ez))
+      const N = this.mgr.N,
+        kYaw = k ? Math.atan2(-(k.x - ex), -(k.z - ez)) : 0
+      if (k && openDist(N.G, p.x, p.z, p.y, kYaw, 6) > 3) {
+        // смотрим туда, где был враг (если там не стена в упор)
+        aimYaw = kYaw
         aimPitch = Math.atan2(k.y + 1.4 - ey, Math.hypot(k.x - ex, k.z - ez) || 1) * 0.7
-      } else if (this.camp === 2 && !this.path && !room.ffa) aimYaw = (p.side ? Math.PI : 0) + Math.sin(now * 0.45 + p.id) * 0.7
-      else if (Math.hypot(this.vx, this.vz) > 0.5) aimYaw = Math.atan2(-this.vx, -this.vz)
-      else aimYaw = p.yaw + Math.sin(now * 0.7 + p.id) * 0.6 * dt
+      } else if (this.path) {
+        // на ходу — вперёд по пути, на пару узлов дальше (а не на ближайший угол)
+        const t = this.path[Math.min(this.path.length - 1, this.pi + 3)],
+          dx = N.nx[t] - p.x,
+          dz = N.nz[t] - p.z
+        if (Math.hypot(dx, dz) > 0.6) aimYaw = Math.atan2(-dx, -dz)
+      } else {
+        // стоим: держим открытое направление в сторону противника, иногда меняем угол
+        if (!this.watch || now > this.watchAt) {
+          const ey0 = this.camp === 2 ? this.campYaw : enemyYaw(room, p),
+            opts = []
+          for (let i = 0; i < 16; i++) {
+            const yaw = (i / 16) * Math.PI * 2,
+              d = Math.min(25, openDist(N.G, p.x, p.z, p.y, yaw))
+            opts.push([d * (1.2 + Math.cos(yaw - ey0)), yaw])
+          }
+          opts.sort((a, b) => b[0] - a[0])
+          this.watch = opts[Math.floor(Math.random() * Math.min(3, opts.length))][1]
+          this.watchAt = now + rnd(2.5, 5)
+        }
+        aimYaw = this.watch + Math.sin(now * 0.6 + p.id) * 0.12
+      }
       this.roam(now, room, m, k, dt)
     }
     // отвернуться от своей слеповой
@@ -551,8 +621,12 @@ class Brain {
       this.strafe = -this.strafe
       this.strafeUntil = now + rnd(0.28, 0.7)
     }
+    // стрейф только в свободную сторону: в стену не упираемся
+    const G = this.mgr.N.G,
+      free = (s) => !G.blocked(p.x + rx * s * 0.7, p.z + rz * s * 0.7, p.y)
+    if (!free(this.strafe)) this.strafe = -this.strafe
     if (shooting) mx = mz = 0
-    else {
+    else if (free(this.strafe)) {
       mx += rx * this.strafe * 0.9
       mz += rz * this.strafe * 0.9
     }
@@ -597,12 +671,17 @@ class Brain {
       L = this.L,
       N = this.mgr.N
     // идём на второй этаж своей половины (или середины) и держим окно
-    if (this.camp === 1 && N.up.length) {
+    if (this.camp === 1) {
       const sgn = room.ffa ? 0 : p.side ? -1 : 1,
-        own = N.up.filter((c) => !sgn || N.nz[c] * sgn > -3)
-      const pool = own.length ? own : N.up
-      this.setGoal(pool[Math.floor(Math.random() * pool.length)], now)
-      this.camp = 2
+        ey = enemyYaw(room, p),
+        // окно, из которого видно в сторону противника
+        spots = windowSpots(N).filter((w) => (!sgn || N.nz[w.id] * sgn > -3) && Math.cos(w.yaw - ey) > 0.3)
+      if (spots.length) {
+        const w = spots[Math.floor(Math.random() * spots.length)]
+        this.setGoal(w.id, now)
+        this.campYaw = w.yaw
+        this.camp = 2
+      } else this.camp = 0
     }
     const camping = this.camp === 2 && (this.path || now < this.campUntil)
     if (this.camp === 2 && !this.path && !this.campUntil) this.campUntil = now + rnd(6, 12)
@@ -615,16 +694,21 @@ class Brain {
       if (room.cfg.nades && p.nades?.[1] > 0 && d > 7 && d < 20 && Math.random() < L.smart * 0.4 && !sees(room, p, k.x, k.y + 1.4, k.z, now)) this.throwNade(now, m, 1, k.x, k.z, k.y)
     }
     if (!this.path && now > this.holdUntil && !camping) {
-      // позиции: второй этаж у окна, или случайная точка ближе к противнику
-      const r = Math.random(),
-        pool = r < 0.28 && N.up.length ? N.up : r < 0.7 && N.mid.length ? N.mid : N.all,
+      // новая позиция: из нескольких случайных точек — та, откуда дальше видно в сторону противника
+      const ey = enemyYaw(room, p),
         enemySide = room.ffa ? 0 : p.side ? 1 : -1
-      let pick = -1
-      for (let t = 0; t < 12; t++) {
-        const c = pool[Math.floor(Math.random() * pool.length)]
-        if (enemySide && Math.sign(N.nz[c]) === enemySide && Math.abs(N.nz[c]) > 14 && Math.random() < 0.7) continue
-        pick = c
-        break
+      let pick = -1,
+        best = -1
+      for (let t = 0; t < 14; t++) {
+        const pool = Math.random() < 0.75 && N.mid.length ? N.mid : N.all,
+          c = pool[Math.floor(Math.random() * pool.length)]
+        if (enemySide && Math.sign(N.nz[c]) === enemySide && Math.abs(N.nz[c]) > 14) continue
+        if (c === this.lastGoal || Math.hypot(N.nx[c] - p.x, N.nz[c] - p.z) < 4) continue
+        const sc = viewScore(N, c, ey) * rnd(0.75, 1.25)
+        if (sc > best) {
+          best = sc
+          pick = c
+        }
       }
       if (pick >= 0) this.setGoal(pick, now)
     }
@@ -637,8 +721,10 @@ class Brain {
     if (id < 0) return
     const from = nearest(N, p.x, p.z, p.y),
       path = findPath(N, from, id)
+    this.lastGoal = this.goal
     this.goal = id
     this.path = path && path.length > 1 ? path : null
+    this.watch = null
     this.pi = 1
     this.stuck = 0
   }
@@ -668,7 +754,7 @@ class Brain {
       d = Math.hypot(dx, dz)
     if (this.pi >= path.length - 1 && d < 0.45) {
       this.path = null
-      this.holdUntil = now + rnd(1.5, 4.5)
+      this.holdUntil = now + rnd(2.5, 6)
       this.wish = [0, 0, 0]
       return
     }
