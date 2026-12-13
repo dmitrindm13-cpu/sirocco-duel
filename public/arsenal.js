@@ -19,7 +19,7 @@ export const ARSENAL = [
   { id: 13, name: "P90", kind: "smg", price: 2350, reward: 300, rate: 0.07, dmg: 20, mag: 50, reload: 3.3, speed: 5.2, auto: true, model: "p90", sound: "gun_p90" },
   { id: 14, name: "UZI", kind: "smg", price: 1050, reward: 600, rate: 0.065, dmg: 21, mag: 32, reload: 2.6, speed: 5.4, auto: true, model: "uzi", sound: "gun_uzi" },
   { id: 15, name: "Remington 870", kind: "shotgun", price: 1050, reward: 900, rate: 0.9, dmg: 22, mag: 8, reload: 3.2, speed: 5.0, pellets: 9, model: "remington", sound: "gun_shotgun" },
-  { id: 16, name: "SSG-08", kind: "sniper", price: 1700, reward: 300, rate: 1.25, dmg: 75, mag: 10, reload: 3.0, speed: 5.2, scope: true, model: "ssg", sound: "gun_ssg" },
+  { id: 16, name: "Steyr Scout", kind: "sniper", price: 1700, reward: 300, rate: 1.25, dmg: 75, mag: 10, reload: 3.0, speed: 5.2, scope: true, model: "scout", sound: "gun_ssg" },
   { id: 17, name: "M249", kind: "heavy", price: 5200, reward: 300, rate: 0.08, dmg: 26, mag: 100, reload: 5.7, speed: 4.3, auto: true, model: "m249", sound: "gun_m249" },
 ]
 // снаряжение в магазине (id от 100)

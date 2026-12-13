@@ -1291,6 +1291,8 @@ export class Viewmodel {
       long = !nade && ["rifle", "sniper", "smg", "shotgun", "heavy"].includes(kindOf(w)),
       g0 = toGun(m.grip),
       want = m.grenade ? V(0.13, -0.13, -0.3) : knife ? V(0.14, -0.15, -0.31) : kindOf(w) === "sniper" ? V(0.14, -0.16, -0.32) : long ? V(0.13, -0.15, -0.3) : V(0.1, -0.125, -0.32),
+      // громоздкие стволы (P90, M249) у бедра держим ниже и чуть дальше, чтобы не закрывали обзор
+      _hip = m.hip && want.add(V(...m.hip)),
       r = m.grenade ? new T.Euler(0.2, 0.2, 0.1, "YXZ") : knife ? new T.Euler(0.45, 0.45, 0.3, "YXZ") : new T.Euler(0, 0, 0, "YXZ"),
       mz = this.muzzle
     // ствол сводится к перекрестию: длинный — почти параллельно взгляду (60 м), пистолет — на 14 м
@@ -1309,7 +1311,7 @@ export class Viewmodel {
     this.holder.rotation.order = "YXZ"
     // прицеливание: линия прицела точно на оси взгляда
     this.sight = null
-    if (!nade && (kindOf(w) === "rifle" || kindOf(w) === "heavy")) {
+    if (!nade && (m.sight || kindOf(w) === "rifle" || kindOf(w) === "heavy") && kindOf(w) !== "sniper") {
       // AK: коллиматор, глаз в 19 см за стеклом
       // коллиматор на крышке ствольной коробки (модель может быть масштабирована)
       const sc = model.scale.x,

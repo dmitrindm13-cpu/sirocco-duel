@@ -239,14 +239,29 @@ function kickView(w) {
     // AK: первый выстрел почти без увода, дальше подъём, потом качает влево-вправо
     v = n === 1 ? 0.007 : n < 10 ? 0.0165 : 0.0045
     h = n < 6 ? (Math.random() - 0.5) * 0.004 : 0.012 * Math.sin(n * 0.55) + (Math.random() - 0.5) * 0.005
-  } else if (w === 1) {
+  } else if (SNIPER(w)) {
     v = 0.08
     h = (Math.random() - 0.5) * 0.02
     // AWP: после выстрела прицел слетает, после перезарядки затвора — снова в оптику
     if (zoom) {
       zoom = false
-      recoil.rezoom = now + 1080
+      recoil.rezoom = now + ARSENAL[w].rate * 745
     }
+    if (w === 16) v = 0.06
+  } else if (w === 11 || w === 17) {
+    // M4 — мягче AK; M249 — тяжёлый, ведёт вверх дольше и сильнее качает
+    const lmg = w === 17
+    v = n === 1 ? 0.006 : n < (lmg ? 12 : 10) ? (lmg ? 0.015 : 0.0135) : lmg ? 0.006 : 0.004
+    h = n < 5 ? (Math.random() - 0.5) * 0.004 : (lmg ? 0.015 : 0.009) * Math.sin(n * 0.5) + (Math.random() - 0.5) * 0.005
+  } else if (ARSENAL[w]?.kind === "smg") {
+    // ПП: отдача слабая, но очередь «дрожит» (UZI — сильнее всех)
+    const j = w === 14 ? 1.35 : w === 13 ? 0.85 : 1
+    v = (n === 1 ? 0.005 : n < 8 ? 0.0085 : 0.003) * j
+    h = (0.006 * Math.sin(n * 0.8) + (Math.random() - 0.5) * 0.007) * j
+  } else if (w === 15) {
+    // помповое ружьё: сильный толчок вверх
+    v = 0.075
+    h = (Math.random() - 0.5) * 0.02
   } else if (w === 10) {
     v = n === 1 ? 0.008 : 0.0115
     h = (Math.random() - 0.5) * 0.009
@@ -261,6 +276,7 @@ function kickView(w) {
 const TEAM_NAME = ["ПРИЛИВ", "ИСКРА"],
   TEAM_COLOR = ["#8fe6ff", "#ffb48a"],
   GUN_NAME = ARSENAL.map((w) => w.name)
+const SNIPER = (w) => ARSENAL[w]?.kind === "sniper"
 const enemyOf = (p) => p && p.id !== myId && (cfg.mode === "dm" || p.side !== side)
 function viableNow(s) {
   const ps = s.players.filter(Boolean)
@@ -1162,7 +1178,7 @@ function onShot(id, p, target) {
     if (!knife) {
       vflash.visible = true
       vflash.rotation.z = Math.random() * 6.28
-      vflash.scale.setScalar(w === 1 ? 1.5 : w >= 4 ? 0.8 : 1.1)
+      vflash.scale.setScalar(SNIPER(w) || w === 15 ? 1.5 : ARSENAL[w]?.kind === "pistol" ? 0.8 : 1.1)
       setTimeout(() => (vflash.visible = false), 45)
       const e = vm.ejectWorld(_o)
       if (e) fx.shell(e, w < 2)
@@ -1182,7 +1198,7 @@ function onShot(id, p, target) {
       o.ch.kick = 1
       if (!knife) {
         const m = o.ch.muzzleWorld(_m)
-        fx.muzzle(m, dir, w === 1)
+        fx.muzzle(m, dir, SNIPER(w))
         flashLight.position.copy(m)
         flashLight.intensity = 10
         if (end) fx.tracer(m, end)
@@ -1743,7 +1759,7 @@ function shootLooks(e) {
   return x >= z.x0 && x <= z.x1 && y >= z.y0 && y <= z.y1
 }
 function turn(dx, dy) {
-  const f = val("sens") * 0.00085 * (zoom ? (gun === 1 ? 0.3 : 0.6) : 1)
+  const f = val("sens") * 0.00085 * (zoom ? (SNIPER(gun) ? 0.3 : 0.6) : 1)
   look.yaw -= dx * f
   look.pitch = T.MathUtils.clamp(look.pitch - dy * f, -1.3, 1.3)
   look.dyaw += dx * f
@@ -2043,7 +2059,7 @@ function frame(t) {
         s = Math.sin(look.yaw),
         dx = c * ix + s * iz,
         dz = -s * ix + c * iz,
-        sp = speedOf(gun) * (zoom ? (gun === 1 ? 0.5 : 0.7) : 1) * (me.crouch ? 0.45 : 1),
+        sp = speedOf(gun) * (zoom ? (SNIPER(gun) ? 0.5 : 0.7) : 1) * (me.crouch ? 0.45 : 1),
         // инерция: плавный разгон и торможение (~0.12 с)
         k = Math.min(1, dt * (me.air ? 2 : 11))
       me.vx += (dx * sp - me.vx) * k
@@ -2118,7 +2134,7 @@ function frame(t) {
     }
     if (recoil.rezoom && performance.now() > recoil.rezoom) {
       recoil.rezoom = 0
-      if (gun === 1 && alive && nadeSel < 0) zoom = true
+      if (SNIPER(gun) && alive && nadeSel < 0) zoom = true
     }
     cam.rotation.set(
       look.pitch + recoil.p * VIEW_KICK + camKick * 0.006 + (alive ? 0 : 0.25),
@@ -2126,8 +2142,10 @@ function frame(t) {
       (moving ? Math.sin(t * 0.00525) * 0.006 : alive ? 0 : 0.35) - me.lean * 0.16,
     )
     if (zoom && !isKnife(gun) && alive) {
-      fov = gun === 1 ? 20 : gun === 0 ? 46 : 58
-      scope = gun === 1 ? 1 : 0
+      // снайперки — оптика, автоматы и ПП — коллиматор с приближением, пистолеты — мушка
+      const kd = ARSENAL[gun]?.kind
+      fov = SNIPER(gun) ? (gun === 16 ? 26 : 20) : kd === "rifle" || kd === "heavy" ? 46 : kd === "smg" || kd === "shotgun" ? 52 : 58
+      scope = SNIPER(gun) ? 1 : 0
     }
     // погиб в раунде — смотрим за живым товарищем (нажатие — следующий)
     let watch = null

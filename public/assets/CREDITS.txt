@@ -38,5 +38,15 @@ three.js — MIT (THREE-LICENSE.txt). PeerJS — MIT (lib/PEERJS-LICENSE.txt).
   Револьвер .357 — «Low-Poly Kimber K6S», https://sketchfab.com/3d-models/fe79d4a23da8403a88a8f0fc792737e5
   CZ75-Auto — «Low-Poly CZ-75 SP-01», https://sketchfab.com/3d-models/7cf2a3a662d344ee989e343ccaee56e9
   M4A1 — «Low-Poly M4a1», https://sketchfab.com/3d-models/8cab1cbeb82c4396a154f9fc8771417b
+  MP5 — «Low-Poly HK MP5», https://sketchfab.com/3d-models/80980f757c2c463ebc73460a31611652
+  P90 — «Low-Poly FN P90», https://sketchfab.com/3d-models/96b61ebbbf154843b621ebf7f48647fc
+  UZI — «Low-Poly IMI Uzi», https://sketchfab.com/3d-models/d9f0070b3c924caf8fe47e41881389f0
+  Steyr Scout — «Low-Poly Steyr Scout», https://sketchfab.com/3d-models/c3d82a63dd3b4bd6a09b884efd2b72d4
+  M249 — «Low-Poly M249 SAW», https://sketchfab.com/3d-models/76011c365636451c90a8e3a46c2d8ca5
   Изменения: текстуры 1024 WebP, сжатие геометрии, кости «запечены» в исходной позе;
   глушитель USP-S и коллиматор — свои.
+
+  Remington 870 — «Remington 870 Shotgun», Andrei Milin (milinam2002), Sketchfab, CC BY 4.0
+  https://sketchfab.com/3d-models/6db0ad4764d14eee8f063eea3600071b
+  Изменения: текстуры 1024 WebP, сжатие геометрии.
+  Материалы MP5 и CZ75 переведены из spec/gloss в metal/rough (иначе тёмный металл не отображался).

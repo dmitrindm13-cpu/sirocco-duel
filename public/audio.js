@@ -23,6 +23,8 @@ function impulse(sec = 1.6, decay = 3.2) {
 
 // сколько записей у звука (имя + номер)
 const VARIANTS = { foot: 6, kn_slash: 3, bf_flip: 4, bf_lock: 3 }
+// длинные стволы (винтовки, ПП, снайперки, ружьё, пулемёт) — у них затвор, а не затвор-рама пистолета
+const LONG = new Set([0, 1, 11, 12, 13, 14, 15, 16, 17])
 // у каждого ствола одна запись — звук не «скачет» от выстрела к выстрелу
 const GUNS = ["gun_ak", "gun_awp", "gun_deagle", "gun_heavy", "gun_pistol", "gun_silent", "gun_revolver", "gun_smg"]
 export const sound = {
@@ -139,13 +141,18 @@ export const sound = {
     const wet = 0.16 + Math.min(0.6, dist * 0.02)
     if (i === 2 || i === 3) return this.knife(gain, pan)
     // настоящие записи (Freesound, CC0): AK-47, снайперская M2010, Desert Eagle, 9 мм, .357, P226 с глушителем
-    const real = "gun_" + ["ak", "awp", "", "", "deagle", "pistol", "heavy", "silent", "pistol", "revolver", "smg"][i],
-      rr = i === 5 ? 1.06 : i === 8 ? 0.97 : i === 10 ? 1.08 : 1
+    // [запись, высота тона]: пока у нового ствола нет своей записи — ближайшая настоящая
+    const [nm, rr] = [["ak", 1], ["awp", 1], ["", 1], ["", 1], ["deagle", 1], ["pistol", 1.06], ["heavy", 1], ["silent", 1], ["pistol", 0.97], ["revolver", 1], ["smg", 1.08], ["ak", 1.1], ["smg", 1.04], ["smg", 1.14], ["smg", 0.95], ["heavy", 0.72], ["awp", 1.16], ["ak", 0.9]][i] || ["ak", 1],
+      real = "gun_" + nm
     if (!this.sample(real, gain * (i === 7 ? 0.7 : i === 1 ? 1.15 : 1.05), pan, rr, wet * (i === 1 ? 1.1 : 0.7), 0, 0.012)) this.tone(1050, 0.3, gain, { pan, wet })
-    // AWP: после выстрела слышно затвор
-    if (i === 1) {
-      this.sample("rl_awp_back", gain * 0.55, pan, 1, 0.04, 0.42)
-      this.sample("rl_awp_fwd", gain * 0.55, pan, 1, 0.04, 0.7)
+    // AWP и Scout: после выстрела слышно затвор; Remington — помпа
+    if (i === 1 || i === 16) {
+      const f = i === 16 ? 0.82 : 1
+      this.sample("rl_awp_back", gain * 0.55, pan, 1, 0.04, 0.42 * f)
+      this.sample("rl_awp_fwd", gain * 0.55, pan, 1, 0.04, 0.7 * f)
+    } else if (i === 15) {
+      this.sample("rl_awp_back", gain * 0.5, pan, 1.25, 0.04, 0.32)
+      this.sample("rl_awp_fwd", gain * 0.5, pan, 1.25, 0.04, 0.5)
     }
   },
   knife(gain, pan = 0) {
@@ -175,11 +182,17 @@ export const sound = {
     if (!ctx) return
     const g = 0.55,
       p = 0.15
-    if (i === 0) {
-      this.sample("rl_ak_out", g, p, 1, 0.04, dur * 0.1)
-      this.sample("rl_ak_in", g, p, 1, 0.04, dur * 0.52)
-      this.sample("rl_ak_bolt", g, p, 1, 0.04, dur * 0.8)
-    } else if (i === 1) {
+    if (i === 15) {
+      // ружьё: патроны по одному в трубчатый магазин, в конце — помпа
+      for (let k = 0; k < 5; k++) this.sample("rl_ak_in", g * 0.7, p, 1.5, 0.04, dur * (0.12 + k * 0.14))
+      this.sample("rl_awp_back", g, p, 1.25, 0.04, dur * 0.84)
+      this.sample("rl_awp_fwd", g, p, 1.25, 0.04, dur * 0.9)
+    } else if (LONG.has(i) && i !== 1 && i !== 16) {
+      const r = i === 17 ? 0.85 : i === 0 ? 1 : 1.08
+      this.sample("rl_ak_out", g, p, r, 0.04, dur * 0.1)
+      this.sample("rl_ak_in", g, p, r, 0.04, dur * 0.52)
+      this.sample("rl_ak_bolt", g, p, r, 0.04, dur * 0.8)
+    } else if (i === 1 || i === 16) {
       this.sample("rl_awp_back", g, p, 1, 0.04, dur * 0.08)
       this.sample("rl_ak_out", g, p, 0.9, 0.04, dur * 0.28)
       this.sample("rl_ak_in", g, p, 0.9, 0.04, dur * 0.58)
@@ -192,7 +205,7 @@ export const sound = {
   },
   draw(knife, w = 0) {
     if (knife) return this.sample("kn_draw", 0.45, 0.1, 1, 0.03) || this.tone(4000, 0.18, 0.12, { filter: "bandpass", q: 1.5, to: 1.8 })
-    if (w < 2) this.sample("rl_ak_bolt", 0.28, 0.1, 1.05, 0.03, 0.12)
+    if (LONG.has(w)) this.sample("rl_ak_bolt", 0.28, 0.1, 1.05, 0.03, 0.12)
     else this.sample("rl_p_slide", 0.32, 0.1, 1, 0.03, 0.1)
   },
   jump() {
