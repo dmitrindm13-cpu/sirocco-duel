@@ -30,8 +30,13 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: actions/configure-pages@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      # метка версии на все файлы: телефоны и Telegram сразу берут свежую игру
+      - run: node tools/stamp.mjs public _site ${{ github.sha }}
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: public
+          path: _site
       - id: deployment
         uses: actions/deploy-pages@v4

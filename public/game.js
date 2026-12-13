@@ -579,7 +579,8 @@ $("share").onclick = async () => {
   const text = "Заходи в дуэль SIROCCO! Код комнаты: " + code
   const tg = window.Telegram?.WebApp
   if (tg?.initData) {
-    const url = "https://t.me/" + BOT + "?startapp=" + code
+    // ссылка на бота: он пришлёт другу кнопку «Войти в комнату»
+    const url = "https://t.me/" + BOT + "?start=" + code
     tg.openTelegramLink("https://t.me/share/url?url=" + encodeURIComponent(url) + "&text=" + encodeURIComponent(text))
     return
   }
@@ -590,7 +591,17 @@ $("share").onclick = async () => {
   } else $("copy").onclick()
 }
 const params = new URLSearchParams(location.search)
-if (params.has("join")) $("code").value = params.get("join").replace(/\D/g, "").slice(0, 4)
+if (params.has("join")) {
+  $("code").value = params.get("join").replace(/\D/g, "").slice(0, 4)
+  // по приглашению — сразу в комнату
+  if ($("code").value.length === 4)
+    setTimeout(() => {
+      if (!net && !inGame) {
+        $("error").textContent = "Подключаемся к комнате " + $("code").value + "…"
+        connect($("code").value)
+      }
+    }, 600)
+}
 tgReady.then((tg) => {
   if (!tg) return
   document.body.classList.add("tg")
