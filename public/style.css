@@ -12,6 +12,8 @@
   -webkit-touch-callout: none;
 }
 :root {
+  /* сверху: вырез экрана или кнопки Telegram («Назад», «⋯») в полноэкранном режиме */
+  --top-safe: max(env(safe-area-inset-top), calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px)));
   --gold: #ffb627;
   --blue: #3fd3ff;
   --orange: #ff7a2e;
@@ -144,7 +146,7 @@ main {
   background:
     linear-gradient(90deg, rgba(6, 11, 18, 0.94) 0%, rgba(6, 11, 18, 0.7) 30%, rgba(6, 11, 18, 0) 62%),
     linear-gradient(0deg, rgba(6, 11, 18, 0.9) 0%, rgba(6, 11, 18, 0) 45%);
-  padding: max(calc(3.5 * var(--vh, 1vh)), env(safe-area-inset-top)) var(--safe-r) 0 var(--safe-l);
+  padding: max(calc(3.5 * var(--vh, 1vh)), var(--top-safe)) var(--safe-r) 0 var(--safe-l);
   animation: fadeIn 0.6s both;
 }
 @keyframes fadeIn {
@@ -304,15 +306,15 @@ aside .row {
 }
 #game .gear {
   left: var(--safe-l);
-  top: max(12px, env(safe-area-inset-top));
+  top: max(12px, var(--top-safe));
 }
 #quit {
   left: calc(var(--safe-l) + 58px);
-  top: max(12px, env(safe-area-inset-top));
+  top: max(12px, var(--top-safe));
   height: clamp(36px, calc(7 * var(--vh, 1vh)), 52px);
 }
 #scorebar {
-  top: max(10px, env(safe-area-inset-top));
+  top: max(10px, var(--top-safe));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -894,7 +896,7 @@ aside .row {
   pointer-events: none;
 }
 #radar {
-  inset: max(10px, env(safe-area-inset-top)) var(--safe-r) auto auto;
+  inset: max(10px, var(--top-safe)) var(--safe-r) auto auto;
   width: auto;
   height: 24%;
   background: rgba(8, 16, 28, 0.55);
@@ -985,7 +987,7 @@ body.short section {
 }
 #hudEdit .bar {
   position: absolute;
-  top: max(8px, env(safe-area-inset-top));
+  top: max(8px, var(--top-safe));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -1110,7 +1112,7 @@ body.rot dialog {
 }
 #roomChip {
   left: calc(var(--safe-l) + 58px);
-  top: calc(max(12px, env(safe-area-inset-top)) + clamp(36px, calc(7 * var(--vh, 1vh)), 52px) + 6px);
+  top: calc(max(12px, var(--top-safe)) + clamp(36px, calc(7 * var(--vh, 1vh)), 52px) + 6px);
   height: 30px;
   padding: 0 12px;
   font-size: 12px;
@@ -1127,7 +1129,7 @@ body.rot dialog {
 }
 #feed {
   right: calc(var(--safe-r, 12px) + 10px);
-  top: calc(max(10px, env(safe-area-inset-top)) + 56px);
+  top: calc(max(10px, var(--top-safe)) + 56px);
   display: flex;
   flex-direction: column;
   align-items: flex-end;

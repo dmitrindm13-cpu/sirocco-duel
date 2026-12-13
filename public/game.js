@@ -773,7 +773,7 @@ const tgHome = () => {
 }
 function installUI() {
   $("install").hidden = standalone() || !(installEvt || isIOS || tgHome() || inAppBrowser || matchMedia("(pointer: coarse)").matches)
-  if (tgHome()) $("install").textContent = "📲 Иконка игры на главный экран"
+  if (window.Telegram?.WebApp?.initData) $("install").textContent = isIOS ? "📲 Открыть в Safari и установить" : "📲 Открыть в Chrome и установить"
 }
 addEventListener("beforeinstallprompt", (e) => {
   e.preventDefault()
@@ -797,8 +797,10 @@ function installHelp() {
 }
 $("install").onclick = async () => {
   sound.unlock()
-  if (tgHome()) {
-    window.Telegram.WebApp.addToHomeScreen()
+  // из Telegram — открываем игру в обычном браузере: оттуда ставится настоящее приложение, а не ярлык Telegram
+  const tg = window.Telegram?.WebApp
+  if (tg?.initData) {
+    tg.openLink(SITE + "?install=1")
     return
   }
   if (installEvt) {
@@ -821,12 +823,11 @@ $("installCopy").onclick = async () => {
   }
 }
 installUI()
+// пришли из Telegram по кнопке «Установить» — сразу показываем, как поставить
+if (new URLSearchParams(location.search).has("install") && !standalone() && !window.Telegram?.WebApp?.initData) setTimeout(() => (installEvt ? $("install").click() : installHelp()), 1200)
 tgReady.then((tg) => {
   if (tg) {
     installUI()
-    try {
-      tg.checkHomeScreenStatus?.((st) => st === "added" && ($("install").hidden = true))
-    } catch {}
   }
 
   if (!tg) return
