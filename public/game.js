@@ -363,6 +363,7 @@ let mx = 0,
   specNext = false,
   moving = false,
   inGame = false,
+  updateReady = false, // новая версия скачана, применим после выхода из матча
   bannerTimer = 0,
   toastTimer = 0
 $("name").value = localStorage.name || ""
@@ -956,6 +957,7 @@ function tgBack() {
   if (inGame && confirm("Выйти из матча в меню?")) exit()
 }
 function exit(message = "") {
+  if (updateReady) return location.reload()
   try {
     window.Telegram?.WebApp?.BackButton?.hide()
   } catch {}
@@ -1387,8 +1389,12 @@ function onState(s) {
   // снаряжение изменилось: купил, потерял, новый раунд
   if (!old || old.primary !== mine.primary || old.secondary !== mine.secondary || old.knife !== mine.knife || String(old.nades) !== String(mine.nades)) {
     updateSlots(mine)
-    // только что купил оружие — сразу в руки
-    if (old && (mine.primary !== old.primary || mine.secondary !== old.secondary) && owns(mine, mine.weapon) && mine.weapon !== gun) equip(mine.weapon, true)
+    // только что купил оружие — сразу в руки (сами выбираем, что держать: свой пакет
+    // с прежним стволом иначе успевал вернуть пистолет раньше, чем приходило состояние)
+    if (old && mine.hp > 0) {
+      if (mine.primary !== old.primary && mine.primary >= 0) equip(mine.primary, true)
+      else if (mine.secondary !== old.secondary && mine.secondary >= 0) equip(mine.secondary, true)
+    }
   }
   if (nadeSel < 0 && throwT < 0 && !owns(mine, gun)) equip(bestGun(mine), true)
   // деньги
@@ -2529,13 +2535,21 @@ window.__sirocco = { get net() { return net }, PERF, DYN, post, overlay, handCam
 
 if ("serviceWorker" in navigator && !["localhost", "127.0.0.1"].includes(location.hostname))
   navigator.serviceWorker.register("sw.js").catch(() => {})
-// пришла новая версия — перезагружаемся, если не идёт матч
+// пришла новая версия — перезагружаемся в меню; в бою — после выхода из матча
 if ("serviceWorker" in navigator) {
   let reloaded = false
   navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (!inGame && !reloaded && navigator.serviceWorker.controller) {
+    if (reloaded || !navigator.serviceWorker.controller) return
+    if (!inGame) {
       reloaded = true
       location.reload()
+    } else if (!updateReady) {
+      updateReady = true
+      toast("Новая версия скачана — применится после выхода в меню")
     }
+  })
+  // вернулись в игру из фона — проверяем, нет ли новой версии
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") navigator.serviceWorker.getRegistration().then((r) => r?.update()).catch(() => {})
   })
 }

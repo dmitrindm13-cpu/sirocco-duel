@@ -961,3 +961,5 @@ export class Bots {
     for (const q of this.room.list) this.heardSeq.set(q.id, q.seq)
   }
 }
+// для проверок в консоли и тестов
+export { findPath as __findPath }

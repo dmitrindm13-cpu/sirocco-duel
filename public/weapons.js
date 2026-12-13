@@ -155,6 +155,8 @@ function skinMaterial(m, skin, local, tint) {
   mat.envMapIntensity = 1.2
   if (tint) mat.color = new T.Color(tint)
   if (!skin || /lens|glass/i.test(m.name)) return mat
+  // краска скина полуматовая: без глянца она не «светится» отражением неба
+  mat.envMapIntensity = 0.7
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uLocal = { value: local }
     sh.uniforms.uSkin = { value: skin }
@@ -167,8 +169,8 @@ function skinMaterial(m, skin, local, tint) {
         "#include <color_fragment>",
         `#include <color_fragment>
 vec3 P=vWP*1.;float lum=dot(diffuseColor.rgb,vec3(.3,.59,.11));
-// краска поверх настоящей текстуры: детали, потёртости и блики сохраняются, свечение — лёгкий акцент
-float det=.45+lum*1.5;
+// краска поверх настоящей текстуры: детали и потёртости сохраняются; ярче задуманного цвет не становится
+float det=min(1.,.45+lum*1.1);
 vec3 skinEm=vec3(0.);
 if(uSkin<1.5){ // Neon Storm — фиолетово-бирюзовая гидропечать
   vec3 c=mix(vec3(.34,.07,.6),vec3(.04,.55,.72),smoothstep(.35,.7,fbs(P*4.)));
@@ -180,16 +182,18 @@ if(uSkin<1.5){ // Neon Storm — фиолетово-бирюзовая гидр�
   skinEm=vec3(1.,.25,.05)*ridge(P*5.,.012)*.12;
 }else if(uSkin<3.5){ // Arctic — зимний камуфляж
   float a=fbs(P*8.),b=fbs(P*15.+7.);vec3 c=mix(vec3(.85,.9,.97),vec3(.45,.56,.7),step(.55,a));c=mix(c,vec3(.2,.26,.36),step(.66,b));
-  diffuseColor.rgb=c*(.4+lum*1.3);
+  diffuseColor.rgb=c*min(1.,.4+lum*1.1);
 }else if(uSkin<4.5){ // Golden Onyx — чёрный камень с золотыми прожилками
-  float r=clamp(ridge(P*5.,.02)+ridge(P*9.+2.,.014)*.6,0.,1.);diffuseColor.rgb=mix(vec3(.03,.03,.035)*det,vec3(.95,.68,.24)*(.6+lum),r);
+  float r=clamp(ridge(P*5.,.02)+ridge(P*9.+2.,.014)*.6,0.,1.);diffuseColor.rgb=mix(vec3(.03,.03,.035)*det,vec3(.95,.68,.24)*min(1.,.6+lum*.6),r);
   skinEm=vec3(1.,.6,.15)*r*.06;
 }else{ // Toxic — чёрно-кислотные полосы
   float st=step(.55,fract((P.x*1.2+P.y)*9.))*step(.35,fbs(P*5.));diffuseColor.rgb=mix(vec3(.05,.06,.04)*det,vec3(.5,.9,.06)*det,st);
   skinEm=vec3(.5,1.,.05)*st*.08;
 }`,
       )
-      .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance+=skinEm;")
+      // своё свечение у скинов выключено: на телефоне оно выглядело как засвеченное оружие
+      .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance+=skinEm*0.;")
+    sh.fragmentShader = sh.fragmentShader.replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor=max(roughnessFactor," + (skin === 4 ? ".45" : ".62") + ");")
     if (skin === 4) {
       sh.fragmentShader = sh.fragmentShader.replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor=max(metalnessFactor,.65);")
     }
