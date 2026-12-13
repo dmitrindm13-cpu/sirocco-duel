@@ -21,6 +21,10 @@ const step = (text, pct) =>
   })
 
 // ---------- настройки
+if (!localStorage.fixAutoEco) {
+  if (localStorage.quality === "Эконом") localStorage.quality = "Баланс"
+  localStorage.fixAutoEco = "1"
+}
 for (const e of dialog.querySelectorAll("input,select")) {
   if (localStorage[e.id] != null) e.value = localStorage[e.id]
   e.addEventListener("input", () => {
@@ -180,53 +184,30 @@ const me = { x: 0, z: 19, y: 0, vy: 0, vx: 0, vz: 0, crouch: false, eye: EYE, ai
   look = { yaw: 0, pitch: 0, dyaw: 0, dpitch: 0 },
   // другие бойцы: id → { ch: Character, side, snaps, clockOff, tag, step }
   others = new Map()
-// плавающее разрешение: если кадров мало — рисуем мельче, есть запас — возвращаем
+// плавающее разрешение: только если устройство не успевает рисовать.
+// Ограничение экрана (30 кадров в энергосбережении или во встроенном браузере) — не перегрузка:
+// тогда кадры ровные и не медленнее самого быстрого кадра, разрешение не трогаем.
 let BASE_PR = 1
-const DYN = { k: 1, t: 0, n: 0, sum: 0, slow: 0 }
+const DYN = { k: 1, n: 0, sum: 0, min: 1e9, slow: 0 }
 function dynRes(ms) {
   DYN.sum += ms
   DYN.n++
-  if (DYN.n < 45) return
+  DYN.min = Math.min(DYN.min, ms)
+  if (DYN.n < 60) return
   const avg = DYN.sum / DYN.n,
-    want = 1000 / FPS
+    cap = Math.max(1000 / FPS, DYN.min * 0.98),
+    over = avg > cap * 1.28
   DYN.n = DYN.sum = 0
+  DYN.min = 1e9
   let k = DYN.k
-  if (avg > want * 1.3) k = Math.max(0.5, k - 0.1)
-  else if (avg < want * 1.08) k = Math.min(1, k + 0.05)
-  // даже в половинном разрешении тормозит — переключаемся на «Эконом»
-  if (k <= 0.5 && avg > want * 1.3 && quality() > 0) {
-    if (++DYN.slow >= 2) {
-      $("quality").selectedIndex = 0
-      localStorage.quality = $("quality").value
-      DYN.slow = 0
-      k = 1
-      settings()
-      toast("Включён режим «Эконом» — так плавнее")
-      return
-    }
-  } else DYN.slow = 0
+  if (over) k = Math.max(0.65, k - 0.1)
+  else if (avg < cap * 1.1) k = Math.min(1, k + 0.05)
   if (Math.abs(k - DYN.k) > 0.001) {
     DYN.k = k
-    renderer.setPixelRatio(BASE_PR * k)
+    renderer.setPixelRatio(Math.max(0.6, BASE_PR * k))
     renderer.setSize(W(), H(), false)
     post.setSize(renderer.domElement.width, renderer.domElement.height)
   }
-}
-// «Эконом»: простые материалы без PBR (в разы легче для старых iPad), можно вернуть обратно
-// без отражённого света (IBL) простым материалам нужен рассеянный свет неба и земли
-const liteFill = new T.HemisphereLight(0xe4eeff, 0x9c8462, 2.2)
-function lightMaterials(on) {
-  if (on && !liteFill.parent) world.add(liteFill)
-  if (!on && liteFill.parent) world.remove(liteFill)
-  world.traverse((o) => {
-    if (!o.isMesh || o.isSkinnedMesh || !o.material || Array.isArray(o.material)) return
-    const m = o.material
-    if (on && (m.isMeshStandardMaterial || m.isMeshPhysicalMaterial) && !m.onBeforeCompile?.toString().includes("uniform")) {
-      const l = (m.userData.lite ||= new T.MeshLambertMaterial({ map: m.map, color: m.color, vertexColors: m.vertexColors, transparent: m.transparent, opacity: m.opacity, alphaTest: m.alphaTest, side: m.side, depthWrite: m.depthWrite, emissive: m.emissive, emissiveMap: m.emissiveMap, emissiveIntensity: m.emissiveIntensity }))
-      l.userData.pbr = m
-      o.material = l
-    } else if (!on && m.userData.pbr) o.material = m.userData.pbr
-  })
 }
 let Q = 1,
   FPS = 60,
@@ -327,10 +308,7 @@ function settings() {
   const q = quality()
   // разрешение: на экранах Retina не рисуем в полные 2×, это тяжело для видеокарты
   BASE_PR = Math.min(devicePixelRatio, [0.75, 1.1, 1.6][q])
-  renderer.setPixelRatio(BASE_PR * DYN.k)
-  lightMaterials(q === 0)
-  cam.far = q === 0 ? 140 : 500
-  cam.updateProjectionMatrix()
+  renderer.setPixelRatio(Math.max(0.6, BASE_PR * DYN.k))
   post.setSamples([0, 2, 4][q])
   Q = q
   FPS = val("fps")
