@@ -27,12 +27,8 @@ async function call(method, body) {
 }
 
 await call("setChatMenuButton", { menu_button: { type: "web_app", text: "Играть", web_app: { url } } })
-await call("setMyCommands", {
-  commands: [
-    { command: "play", description: "Открыть игру" },
-    { command: "help", description: "Как играть" },
-  ],
-})
+// у бота нет своего сервера, поэтому команд нет — игра открывается кнопкой меню
+await call("deleteMyCommands", {})
 await call("setMyShortDescription", { short_description: "SIROCCO — дуэль 1 на 1 с другом. Создай комнату и отправь код." })
 await call("setMyDescription", {
   description:
