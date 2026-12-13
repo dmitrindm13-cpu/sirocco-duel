@@ -1080,6 +1080,13 @@ body.short section {
   width: 16px;
   height: 16px;
 }
+/* планшет: панель меню шире, режим матча — отдельной строкой, чтобы названия не обрезались */
+body.tab section {
+  width: min(47%, 500px);
+}
+body.tab .cfg select:first-child {
+  flex-basis: 100%;
+}
 #inventory button[hidden] {
   display: none !important;
 }

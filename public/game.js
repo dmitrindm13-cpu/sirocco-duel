@@ -111,8 +111,14 @@ function layout() {
   st.setProperty("--vw", W() / 100 + "px")
   st.setProperty("--vh", H() / 100 + "px")
   document.body.classList.toggle("short", H() <= 420)
+  // планшет (iPad 4:3 и похожие): экран «кваднее» телефона — меню шире, настройки матча в две строки
+  document.body.classList.toggle("tab", W() / H() < 1.6)
 }
 layout()
+// iPad и другие «квадратные» экраны (4:3): держим горизонтальный обзор как на 16:9.
+// Иначе по бокам видно меньше, чем на телефоне, а руки с оружием занимают пол-экрана.
+const fovK = () => Math.min(1.5, Math.max(1, 16 / 9 / (W() / H())))
+const widen = (f) => Math.min(Math.max(f, 100), (Math.atan(Math.tan((f * Math.PI) / 360) * fovK()) * 360) / Math.PI)
 // центр элемента в координатах игры
 function centerOf(el) {
   const r = el.getBoundingClientRect(),
@@ -224,8 +230,11 @@ let cfg = normConfig()
 // отдача: пули уходят вверх и в стороны по рисунку ствола, после очереди возвращаются.
 // Экран при этом почти стоит на месте (VIEW_KICK — доля отдачи, видимая камере).
 const recoil = { p: 0, y: 0, n: 0, last: 0, bloom: 0, rezoom: 0 },
-  VIEW_KICK = 0.15,
-  RECOIL_SCALE = 0.6
+  VIEW_KICK = 0.5,
+  RECOIL_SCALE = 0.7,
+  // резкий толчок камеры на каждый выстрел (радианы), потом она сама возвращается
+  PUNCH = { rifle: 0.016, heavy: 0.02, smg: 0.011, pistol: 0.022, sniper: 0.055, shotgun: 0.06 },
+  punch = { p: 0, y: 0 }
 function kickView(w) {
   if (isKnife(w)) return
   const now = performance.now()
@@ -363,7 +372,9 @@ function settings() {
     h = renderer.domElement.height
   post.setSize(w, h)
   handCam.aspect = cam.aspect = W() / H()
+  handCam.fov = widen(54)
   handCam.updateProjectionMatrix()
+  vm.tall = fovK()
   document.body.style.setProperty("--s", val("size") / 100)
   // прицел: цвет, форма, размеры
   const bs = document.body.style
@@ -1173,7 +1184,13 @@ function onShot(id, p, target) {
   if (mine) {
     vm.shoot()
     kickView(w)
-    camKick = Math.min(1, camKick + (ARSENAL[w]?.kind === "sniper" ? 1 : knife ? 0.2 : zoom ? 0.2 : 0.35))
+    camKick = Math.min(1, camKick + (knife ? 0.2 : 0.35))
+    if (!knife) {
+      // мощные стволы бьют сильнее: Desert Eagle и револьвер — как маленькая винтовка
+      const k = (PUNCH[ARSENAL[w]?.kind] || 0.015) * (w === 4 || w === 9 ? 1.8 : 1) * (zoom ? 0.6 : 1) * (me.crouch ? 0.8 : 1)
+      punch.p = Math.min(0.12, punch.p + k)
+      punch.y += (Math.random() - 0.5) * k * 0.6
+    }
     sound.shot(w, 0.85, 0, 0)
     if (!knife) {
       vflash.visible = true
@@ -1871,7 +1888,7 @@ $("waitClose").onclick = () => {
 }
 function resetInput() {
   keys = {}
-  recoil.p = recoil.y = recoil.n = recoil.bloom = recoil.rezoom = 0
+  recoil.p = recoil.y = recoil.n = recoil.bloom = recoil.rezoom = punch.p = punch.y = 0
   crouchOn = false
   $("crouch")?.classList.remove("on")
   pulse = 0
@@ -2033,7 +2050,7 @@ function frame(t) {
     cam.rotation.set(0.06, -0.42 + 0.06 * Math.sin(time * 0.05), 0)
     fov = 62
     if (!inGame) {
-      const w = handCam.aspect * 1.041,
+      const w = handCam.aspect * 2 * Math.tan((handCam.fov * Math.PI) / 360),
         scale = Math.min(w * 0.47, 1.14) / [0.88, 1.2, 0.36, 0.34, 0.3][choice]
       hero.scale.setScalar(scale)
       hero.position.set(w * 0.2, 0.08 + 0.012 * Math.sin(time * 2), -1)
@@ -2118,6 +2135,11 @@ function frame(t) {
     }
     // камера
     camKick = Math.max(0, camKick - dt * 6)
+    {
+      const k = Math.min(1, dt * 11)
+      punch.p -= punch.p * k
+      punch.y -= punch.y * k
+    }
     shake = Math.max(0, shake - dt * 2.5)
     hurt = Math.max(0, hurt - dt * 0.9)
     heal = Math.max(0, heal - dt * 1.5)
@@ -2137,8 +2159,8 @@ function frame(t) {
       if (SNIPER(gun) && alive && nadeSel < 0) zoom = true
     }
     cam.rotation.set(
-      look.pitch + recoil.p * VIEW_KICK + camKick * 0.006 + (alive ? 0 : 0.25),
-      look.yaw + recoil.y * VIEW_KICK + (Math.random() - 0.5) * shake * 0.03,
+      look.pitch + recoil.p * VIEW_KICK + punch.p + camKick * 0.006 + (alive ? 0 : 0.25),
+      look.yaw + recoil.y * VIEW_KICK + punch.y + (Math.random() - 0.5) * shake * 0.03,
       (moving ? Math.sin(t * 0.00525) * 0.006 : alive ? 0 : 0.35) - me.lean * 0.16,
     )
     if (zoom && !isKnife(gun) && alive) {
@@ -2263,8 +2285,8 @@ function frame(t) {
     // перекрестие показывает, куда летят пули с учётом отдачи
     {
       const f = (H() / 2) / Math.tan((cam.fov * Math.PI) / 360),
-        ay = Math.round(-Math.tan(recoil.p * (1 - VIEW_KICK)) * f),
-        ax = Math.round(-Math.tan(recoil.y * (1 - VIEW_KICK)) * f),
+        ay = Math.round(-Math.tan(recoil.p * (1 - VIEW_KICK) - punch.p) * f),
+        ax = Math.round(-Math.tan(recoil.y * (1 - VIEW_KICK) - punch.y) * f),
         key = ax * 10000 + ay
       if (key !== lastAimOff) {
         lastAimOff = key
@@ -2318,6 +2340,7 @@ function frame(t) {
     l.el.style.opacity = Math.min(1, (l.life / l.max) * 2)
   }
   flashLight.intensity = Math.max(0, flashLight.intensity - dt * 160)
+  fov = widen(fov)
   cam.fov += (fov - cam.fov) * Math.min(1, dt * 18)
   cam.updateProjectionMatrix()
   fx.setScale(renderer.domElement.height / (2 * Math.tan((cam.fov * Math.PI) / 360)))
@@ -2381,7 +2404,7 @@ requestAnimationFrame(frame)
 $("home").hidden = false
 $("loader").classList.add("out")
 setTimeout(() => $("loader").remove(), 700)
-window.__sirocco = { get net() { return net }, sound, throwNade, dbg: () => ({ others, myId, now: performance.now() }), world, cam, state: () => state, me, look, vm, renderer, equip, onShot, ticker, others, get myId() { return myId }, set fire(v) { fire = v }, reload: () => reloadSeq++, zoom: (v) => (zoom = v) }
+window.__sirocco = { get net() { return net }, recoil, punch, sound, throwNade, dbg: () => ({ others, myId, now: performance.now() }), world, cam, state: () => state, me, look, vm, renderer, equip, onShot, ticker, others, get myId() { return myId }, set fire(v) { fire = v }, reload: () => reloadSeq++, zoom: (v) => (zoom = v) }
 
 if ("serviceWorker" in navigator && !["localhost", "127.0.0.1"].includes(location.hostname))
   navigator.serviceWorker.register("sw.js").catch(() => {})

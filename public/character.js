@@ -1385,7 +1385,7 @@ export class Viewmodel {
       bobY = -Math.abs(Math.cos(t.bob)) * 0.011 * mv * (1 - ads * 0.8)
     h.position.set(
       b.p.x * (1 - ads) + this.adsPos.x * ads + bobX + t.lag.x * 0.4,
-      b.p.y * (1 - ads) + this.adsPos.y * ads + bobY + t.lag.y * 0.3 - (1 - draw) * 0.3 - rk * 0.05 - (o.dead ? 0.5 : 0),
+      b.p.y * (1 - ads) * (this.tall || 1) + this.adsPos.y * ads + bobY + t.lag.y * 0.3 - (1 - draw) * 0.3 - rk * 0.05 - (o.dead ? 0.5 : 0),
       b.p.z * (1 - ads) + this.adsPos.z * ads + t.kick * (this.meta.knife ? -0.06 : 0.055),
     )
     // бросок гранаты: замах назад-вверх, рывок вперёд, рука опускается
