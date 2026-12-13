@@ -31,3 +31,12 @@ three.js — MIT (THREE-LICENSE.txt). PeerJS — MIT (lib/PEERJS-LICENSE.txt).
   https://sketchfab.com/3d-models/fps-arms-08ec4403a47645d8ad80633abf13d39d
   Изменения: текстуры уменьшены до 1024 и переведены в WebP, материал переведён
   в metal/rough, геометрия сжата; в игре — свои расцветки перчаток.
+
+Оружие серии TastyTony (Sketchfab, CC BY 4.0) — https://sketchfab.com/TastyTony
+  USP-S — «Low-Poly HK USP», https://sketchfab.com/3d-models/fea998682de9465087c108ae6bee56fc
+  Five-SeveN — «FN Five-seveN», https://sketchfab.com/3d-models/b896f7b001864805ae09bb2280b1795a
+  Револьвер .357 — «Low-Poly Kimber K6S», https://sketchfab.com/3d-models/fe79d4a23da8403a88a8f0fc792737e5
+  CZ75-Auto — «Low-Poly CZ-75 SP-01», https://sketchfab.com/3d-models/7cf2a3a662d344ee989e343ccaee56e9
+  M4A1 — «Low-Poly M4a1», https://sketchfab.com/3d-models/8cab1cbeb82c4396a154f9fc8771417b
+  Изменения: текстуры 1024 WebP, сжатие геометрии, кости «запечены» в исходной позе;
+  глушитель USP-S и коллиматор — свои.

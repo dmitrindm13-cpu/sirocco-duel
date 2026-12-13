@@ -1,0 +1,109 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Мастерская оружия (только для разработки)</title>
+<style>
+  body { margin: 0; background: #1a1d22; color: #ddd; font: 13px system-ui }
+  canvas { display: block }
+  #info { position: fixed; left: 8px; top: 8px; white-space: pre; background: #000a; padding: 6px }
+</style>
+<div id="info"></div>
+<script type="module">
+// Загружает модель, «запекает» кости, разворачивает: длина по X, дуло в −X, верх +Y.
+// Рисует вид сбоку с сеткой (1 клетка = 1 см) и метками точек.
+import * as T from "./three.js"
+import { gltf } from "./city.js"
+const qs = new URLSearchParams(location.search),
+  name = qs.get("m"),
+  len = +qs.get("len") || 0.3,
+  rot = (qs.get("rot") || "0,0,0").split(",").map(Number)
+const g = await gltf.loadAsync("assets/weapons/" + name + ".glb")
+const sc = g.scene
+sc.updateMatrixWorld(true)
+// кости → обычная модель в исходной позе
+const skinned = []
+sc.traverse((o) => o.isSkinnedMesh && skinned.push(o))
+for (const o of skinned) {
+  o.skeleton.update()
+  const pos = o.geometry.attributes.position,
+    a = new Float32Array(pos.count * 3),
+    v = new T.Vector3()
+  for (let i = 0; i < pos.count; i++) {
+    o.getVertexPosition(i, v)
+    a.set([v.x, v.y, v.z], i * 3)
+  }
+  const geo = o.geometry.clone()
+  geo.setAttribute("position", new T.BufferAttribute(a, 3))
+  geo.deleteAttribute("skinIndex")
+  geo.deleteAttribute("skinWeight")
+  geo.computeVertexNormals()
+  const m = new T.Mesh(geo, o.material)
+  o.parent.add(m)
+  m.position.copy(o.position)
+  m.quaternion.copy(o.quaternion)
+  m.scale.copy(o.scale)
+  o.parent.remove(o)
+}
+const root = new T.Group(),
+  inner = new T.Group()
+inner.add(sc)
+root.add(inner)
+inner.rotation.set(...rot.map((d) => (d * Math.PI) / 180))
+root.updateMatrixWorld(true)
+let bb = new T.Box3().setFromObject(root, true)
+const k = len / bb.getSize(new T.Vector3()).x
+root.scale.setScalar(k)
+root.updateMatrixWorld(true)
+bb = new T.Box3().setFromObject(root, true)
+root.position.sub(bb.getCenter(new T.Vector3()))
+root.updateMatrixWorld(true)
+bb = new T.Box3().setFromObject(root, true)
+// профиль снизу/сверху вдоль длины
+const pts = []
+root.traverse((o) => {
+  if (!o.isMesh) return
+  const p = o.geometry.attributes.position,
+    v = new T.Vector3()
+  for (let i = 0; i < p.count; i++) pts.push(v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld).clone())
+})
+const N = 40,
+  prof = []
+for (let i = 0; i < N; i++) {
+  const x0 = bb.min.x + ((bb.max.x - bb.min.x) * i) / N,
+    x1 = x0 + (bb.max.x - bb.min.x) / N,
+    s = pts.filter((p) => p.x >= x0 && p.x < x1)
+  prof.push(s.length ? [+(x0 + x1).toFixed(3) / 2, Math.min(...s.map((p) => p.y)), Math.max(...s.map((p) => p.y))] : null)
+}
+const r = new T.WebGLRenderer({ antialias: true })
+r.setSize(innerWidth, innerHeight)
+document.body.append(r.domElement)
+const scene = new T.Scene()
+scene.background = new T.Color(0x2a2f36)
+scene.add(root, new T.HemisphereLight(0xffffff, 0x444444, 2.2), new T.DirectionalLight(0xffffff, 1.5))
+const w = len * 0.62,
+  cam = new T.OrthographicCamera(-w * (innerWidth / innerHeight), w * (innerWidth / innerHeight), w, -w, -5, 5)
+cam.position.set(0, 0, qs.get("side") === "l" ? -1 : 1) // справа (+Z) или слева (side=l)
+cam.lookAt(0, 0, 0)
+const grid = new T.GridHelper(2, 200, 0x557799, 0x394450)
+grid.rotation.x = Math.PI / 2
+grid.position.z = -0.2
+scene.add(grid)
+const axes = new T.AxesHelper(0.05)
+scene.add(axes)
+const mark = (x, y, c) => {
+  const m = new T.Mesh(new T.SphereGeometry(len * 0.012), new T.MeshBasicMaterial({ color: c, depthTest: false }))
+  m.position.set(x, y, 0.3)
+  m.renderOrder = 9
+  scene.add(m)
+}
+const P = (qs.get("pts") || "").split(";").filter(Boolean)
+for (const s of P) {
+  const [nm, x, y] = s.split(",")
+  mark(+x, +y, { grip: 0xff3333, lh: 0x33ff66, muzzle: 0xffee33, mag: 0x33aaff, eject: 0xff66ff }[nm] || 0xffffff)
+}
+r.render(scene, cam)
+document.getElementById("info").textContent =
+  name + "  длина " + len + " м\nразмер: " + bb.getSize(new T.Vector3()).toArray().map((v) => v.toFixed(3)).join(" × ") +
+  "\nсетка 1 см, ось X красная (дуло должно смотреть влево, −X), Y зелёная\nточки: красная — рукоять, зелёная — левая рука, жёлтая — дуло, синяя — магазин, розовая — гильзы"
+window.__prof = prof
+window.__bb = bb
+</script>

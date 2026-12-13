@@ -857,13 +857,20 @@ export class FPArms {
   solve(gun, grip, fore, mode, mag, rl, dt, exact = false) {
     this.bones.forEach((b, i) => b.quaternion.copy(this.rest[i]))
     for (const s of ["R", "L"]) this.S[s].up.position.copy(this.S[s].upRest)
+    // с длинным стволом левое плечо ближе к оси — рука идёт снизу под цевьё, а не через весь экран
+    if (mode === "rifle") {
+      const up = this.S.L.up
+      this.group.updateMatrixWorld(true)
+      const w = up.getWorldPosition(_v1).add(_v2.set(0.08, -0.09, -0.12))
+      up.position.copy(up.parent.worldToLocal(w))
+    }
     this.group.updateMatrixWorld(true)
     const gq = gun.getWorldQuaternion(new T.Quaternion()),
       G = (v) => V(...v).applyQuaternion(gq),
       tgt = (p) => gun.localToWorld(p.clone())
     this.long = mode === "rifle"
     const R = mode === "knife" ? GRIPS.knifeR : mode === "pistol" ? GRIPS.pistolR : GRIPS.rifleR
-    this.place("R", tgt(grip).add(G(mode === "knife" ? [0, 0, 0] : [0, -0.006, 0.032])), G(R.F), G(R.N), V(0.7, -1, 0.3), R.curl, R.thumb ? G(R.thumb) : null)
+    this.place("R", tgt(grip).add(G(mode === "rifle" ? [0, -0.006, 0.032] : [0, 0, 0])), G(R.F), G(R.N), V(0.7, -1, 0.3), R.curl, R.thumb ? G(R.thumb) : null)
     const reaching = rl > 0.12 && rl < 0.88
     if (mode === "knife" || (reaching && mode !== "knife")) {
       // свободная левая рука: опущена, во время перезарядки — к магазину и обратно
@@ -1283,17 +1290,18 @@ export class Viewmodel {
     const knife = !!m.knife,
       long = !nade && ["rifle", "sniper", "smg", "shotgun", "heavy"].includes(kindOf(w)),
       g0 = toGun(m.grip),
-      want = m.grenade ? V(0.13, -0.13, -0.3) : knife ? V(0.14, -0.15, -0.31) : kindOf(w) === "sniper" ? V(0.15, -0.18, -0.38) : long ? V(0.14, -0.16, -0.35) : V(0.1, -0.125, -0.32),
+      want = m.grenade ? V(0.13, -0.13, -0.3) : knife ? V(0.14, -0.15, -0.31) : kindOf(w) === "sniper" ? V(0.14, -0.16, -0.32) : long ? V(0.13, -0.15, -0.3) : V(0.1, -0.125, -0.32),
       r = m.grenade ? new T.Euler(0.2, 0.2, 0.1, "YXZ") : knife ? new T.Euler(0.45, 0.45, 0.3, "YXZ") : new T.Euler(0, 0, 0, "YXZ"),
       mz = this.muzzle
-    // ствол сводится в центр экрана (перекрестие) на дистанции 14 м
+    // ствол сводится к перекрестию: длинный — почти параллельно взгляду (60 м), пистолет — на 14 м
+    const conv = long ? 60 : 14
     if (!knife && mz) {
       const q = new T.Quaternion()
       for (let k = 0; k < 6; k++) {
         q.setFromEuler(r)
         const p = want.clone().sub(g0.clone().applyQuaternion(q)),
           M = p.add(mz.clone().applyQuaternion(q)),
-          d = V(0, 0, -14).sub(M).normalize()
+          d = V(0, 0, -conv).sub(M).normalize()
         r.set(Math.asin(d.y), Math.atan2(-d.x, -d.z), 0, "YXZ")
       }
     }
@@ -1304,11 +1312,14 @@ export class Viewmodel {
     if (!nade && (kindOf(w) === "rifle" || kindOf(w) === "heavy")) {
       // AK: коллиматор, глаз в 19 см за стеклом
       // коллиматор на крышке ствольной коробки (модель может быть масштабирована)
-      const sc = model.scale.x
+      const sc = model.scale.x,
+        // у каждого ствола своя планка: [вдоль, высота] в метрах модели
+        so = m.sight ? V(0, m.sight[1] - 0.12, m.sight[0] - DOT.z) : V(0, 0, 0)
       this.sight = redDotSight()
       this.sight.scale.setScalar(sc)
+      this.sight.position.copy(so)
       g.add(this.sight)
-      this.adsPos = V(-DOT.x * sc, -DOT.y * sc, -0.24 - DOT.z * sc)
+      this.adsPos = V(-DOT.x * sc, -(DOT.y * sc + so.y), -0.24 - (DOT.z * sc + so.z))
     } else if (m.pistol) {
       // пистолет на вытянутых руках: верх мушки ровно в центре
       g.updateMatrixWorld(true)

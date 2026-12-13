@@ -11,6 +11,12 @@ const SPEC = {
   m9: { len: 0.31, rot: [0, -PI / 2, 0] },
   butterfly: { len: 0.3, quat: [0.10751, 0.65095, -0.61379, -0.43355] },
   deagle: { len: 0.27, rot: [0, -PI / 2, 0] },
+  // TastyTony (CC BY 4.0): дуло в +X — разворачиваем
+  usp: { len: 0.194, rot: [0, PI, 0] },
+  fiveseven: { len: 0.208, rot: [0, PI, 0] },
+  revolver: { len: 0.22, rot: [0, PI, 0] },
+  cz75: { len: 0.207, rot: [0, PI, 0] },
+  m4: { len: 0.84, rot: [0, PI, 0] },
 }
 // Точки в координатах модели (метры): рукоять, цевьё, дуло, магазин, окно выброса
 export const REAL_META = {
@@ -20,20 +26,56 @@ export const REAL_META = {
   2: { grip: [0.085, -0.003, 0], knife: true, tip: [-0.153, 0, 0], len: 0.31 },
   3: { grip: [0.075, 0, 0], knife: true, tip: [-0.15, 0, 0], len: 0.3 },
   4: { grip: [0.068, -0.035, 0], fore: [0.062, -0.045, 0], muzzle: [-0.137, 0.06, 0], mag: [0.068, -0.07, 0], eject: [0.041, 0.049, 0], pistol: true, len: 0.27 },
+  7: { grip: [0.064, -0.026, 0], fore: [0.058, -0.04, 0], muzzle: [-0.232, 0.045, 0], mag: [0.068, -0.045, 0], eject: [-0.01, 0.058, 0], pistol: true, len: 0.194, silencer: [-0.098, 0.045, 0] },
+  8: { grip: [0.07, -0.03, 0], fore: [0.064, -0.044, 0], muzzle: [-0.105, 0.049, 0], mag: [0.074, -0.05, 0], eject: [-0.01, 0.062, 0], pistol: true, len: 0.208 },
+  9: { grip: [0.075, -0.031, 0], fore: [0.067, -0.049, 0], muzzle: [-0.111, 0.052, 0], mag: [0.075, -0.039, 0], pistol: true, len: 0.22 },
+  10: { grip: [0.068, -0.03, 0], fore: [0.062, -0.044, 0], muzzle: [-0.104, 0.048, 0], mag: [0.072, -0.05, 0], eject: [-0.01, 0.06, 0], pistol: true, len: 0.207 },
+  11: { grip: [0.17, -0.032, 0], fore: [-0.13, 0.05, 0], lh: [-0.13, 0.05, 0], muzzle: [-0.42, 0.048, 0], mag: [0.03, -0.05, 0], eject: [0.06, 0.06, 0], len: 0.84, sight: [0.135, 0.118] },
 }
-const FILE = { 0: "ak", 1: "awp", 2: "m9", 3: "butterfly", 4: "deagle" }
+const FILE = { 0: "ak", 1: "awp", 2: "m9", 3: "butterfly", 4: "deagle", 7: "usp", 8: "fiveseven", 9: "revolver", 10: "cz75", 11: "m4" }
 // отделка дополнительных пистолетов на базе одной модели
 const PISTOL = [null, { tint: 0x2a2c30, scale: 0.86 }, { tint: 0x8a7a5a, scale: 1.05 }, { tint: 0x1b1d20, scale: 0.92 }, { tint: 0xc0c4c8, scale: 0.97 }, { tint: 0x5a4030, scale: 1.0 }, { tint: 0x30343a, scale: 0.9 }]
 
 const templates = {}
-export const realReady = () => Object.keys(templates).length === 5
+export const realReady = () => ["ak", "awp", "m9", "butterfly", "deagle"].every((k) => templates[k])
 
+// модели с костями (движущиеся магазин и затвор) → обычные, в исходной позе
+function bakeSkins(scene) {
+  scene.updateMatrixWorld(true)
+  const list = []
+  scene.traverse((o) => o.isSkinnedMesh && list.push(o))
+  for (const o of list) {
+    o.skeleton.update()
+    const pos = o.geometry.attributes.position,
+      a = new Float32Array(pos.count * 3),
+      v = new T.Vector3()
+    for (let i = 0; i < pos.count; i++) {
+      o.getVertexPosition(i, v)
+      a.set([v.x, v.y, v.z], i * 3)
+    }
+    const geo = o.geometry.clone()
+    geo.setAttribute("position", new T.BufferAttribute(a, 3))
+    geo.deleteAttribute("skinIndex")
+    geo.deleteAttribute("skinWeight")
+    geo.computeVertexNormals()
+    geo.computeBoundingBox()
+    geo.computeBoundingSphere()
+    const m = new T.Mesh(geo, o.material)
+    m.name = o.name
+    m.position.copy(o.position)
+    m.quaternion.copy(o.quaternion)
+    m.scale.copy(o.scale)
+    o.parent.add(m)
+    o.parent.remove(o)
+  }
+}
 export async function loadWeapons() {
   await Promise.all(
     Object.entries(SPEC).map(async ([name, s]) => {
       const g = await gltf.loadAsync("assets/weapons/" + name + ".glb")
-      const inner = g.scene,
-        root = new T.Group()
+      const inner = g.scene
+      bakeSkins(inner)
+      const root = new T.Group()
       root.add(inner)
       if (s.quat) inner.quaternion.fromArray(s.quat)
       else inner.rotation.set(...s.rot)
@@ -94,22 +136,26 @@ function skinMaterial(m, skin, local, tint) {
         "#include <color_fragment>",
         `#include <color_fragment>
 vec3 P=vWP*1.;float lum=dot(diffuseColor.rgb,vec3(.3,.59,.11));
+// краска поверх настоящей текстуры: детали, потёртости и блики сохраняются, свечение — лёгкий акцент
+float det=.45+lum*1.5;
 vec3 skinEm=vec3(0.);
-if(uSkin<1.5){ // Neon Storm
-  diffuseColor.rgb=mix(vec3(.05,.03,.09),vec3(.12,.05,.22),fbs(P*9.))*(.6+lum*.8);
-  float r=ridge(P*5.,.018)+ridge(P*9.+3.1,.012)*.5;skinEm=mix(vec3(.75,.15,1.),vec3(.1,.85,1.),fbs(P*3.))*r*1.5;
-}else if(uSkin<2.5){ // Red Dragon
-  float sc=fbs(P*11.);diffuseColor.rgb=mix(vec3(.06,.02,.02),vec3(.6,.06,.04),smoothstep(.45,.62,sc))*(.5+lum);
-  skinEm=vec3(1.,.25,.05)*ridge(P*5.,.015)*.7;
-}else if(uSkin<3.5){ // Arctic
-  float a=fbs(P*8.),b=fbs(P*15.+7.);vec3 c=mix(vec3(.88,.93,1.),vec3(.45,.58,.75),step(.55,a));c=mix(c,vec3(.2,.27,.38),step(.66,b));
-  diffuseColor.rgb=c*(.55+lum*.9);
-}else if(uSkin<4.5){ // Golden Onyx
-  float r=ridge(P*5.,.022)+ridge(P*9.+2.,.015)*.6;diffuseColor.rgb=mix(vec3(.02,.02,.025)*(.6+lum),vec3(1.,.72,.25),clamp(r,0.,1.));
-  skinEm=vec3(1.,.6,.15)*r*.35;
-}else{ // Toxic
-  float s=step(.55,fract((P.x*1.2+P.y)*9.))*step(.35,fbs(P*5.));diffuseColor.rgb=mix(vec3(.04,.05,.03)*(.6+lum),vec3(.55,.95,.05),s);
-  skinEm=vec3(.5,1.,.05)*s*.45+vec3(.4,1.,0.)*ridge(P*7.,.012)*.5;
+if(uSkin<1.5){ // Neon Storm — фиолетово-бирюзовая гидропечать
+  vec3 c=mix(vec3(.34,.07,.6),vec3(.04,.55,.72),smoothstep(.35,.7,fbs(P*4.)));
+  c=mix(c,vec3(.08,.03,.14),smoothstep(.55,.75,fbs(P*9.+4.)));
+  diffuseColor.rgb=c*det;
+  skinEm=mix(vec3(.6,.15,1.),vec3(.1,.8,1.),fbs(P*3.))*ridge(P*5.,.012)*.22;
+}else if(uSkin<2.5){ // Red Dragon — красная чешуя
+  float sc=fbs(P*11.);diffuseColor.rgb=mix(vec3(.08,.02,.02),vec3(.62,.07,.05),smoothstep(.42,.62,sc))*det;
+  skinEm=vec3(1.,.25,.05)*ridge(P*5.,.012)*.12;
+}else if(uSkin<3.5){ // Arctic — зимний камуфляж
+  float a=fbs(P*8.),b=fbs(P*15.+7.);vec3 c=mix(vec3(.85,.9,.97),vec3(.45,.56,.7),step(.55,a));c=mix(c,vec3(.2,.26,.36),step(.66,b));
+  diffuseColor.rgb=c*(.4+lum*1.3);
+}else if(uSkin<4.5){ // Golden Onyx — чёрный камень с золотыми прожилками
+  float r=clamp(ridge(P*5.,.02)+ridge(P*9.+2.,.014)*.6,0.,1.);diffuseColor.rgb=mix(vec3(.03,.03,.035)*det,vec3(.95,.68,.24)*(.6+lum),r);
+  skinEm=vec3(1.,.6,.15)*r*.06;
+}else{ // Toxic — чёрно-кислотные полосы
+  float st=step(.55,fract((P.x*1.2+P.y)*9.))*step(.35,fbs(P*5.));diffuseColor.rgb=mix(vec3(.05,.06,.04)*det,vec3(.5,.9,.06)*det,st);
+  skinEm=vec3(.5,1.,.05)*st*.08;
 }`,
       )
       .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance+=skinEm;")
@@ -133,11 +179,12 @@ const STAND_IN = {
 }
 // i — номер оружия в арсенале, s — скин (0..5)
 export function realItem(i, s) {
-  const st = STAND_IN[i],
-    base = st ? st.base : i >= 5 ? 4 : i,
+  const own = FILE[i] && templates[FILE[i]],
+    st = own ? null : STAND_IN[i],
+    base = own ? i : st ? st.base : i >= 5 ? 4 : i,
     tpl = templates[FILE[base]],
     obj = tpl.clone(true),
-    fin = st || (i >= 5 ? PISTOL[i - 4] : null)
+    fin = own ? null : st || (i >= 5 ? PISTOL[i - 4] : null)
   obj.traverse((o) => {
     if (o.isMesh) {
       const local = new T.Matrix4().fromArray(o.userData.local)
@@ -148,6 +195,14 @@ export function realItem(i, s) {
     }
   })
   if (fin) obj.scale.setScalar(fin.scale)
+  // глушитель USP-S
+  if (i === 7 && own) {
+    const sil = new T.Mesh(new T.CylinderGeometry(0.0145, 0.0145, 0.135, 24), new T.MeshStandardMaterial({ color: 0x18191b, roughness: 0.55, metalness: 0.6 }))
+    sil.rotation.z = Math.PI / 2
+    const [sx, sy] = REAL_META[7].silencer
+    sil.position.set(sx - 0.0675, sy, 0)
+    obj.add(sil)
+  }
   const m = { ...REAL_META[base] }
   if (fin) for (const k of ["grip", "fore", "lh", "muzzle", "mag", "eject"]) if (m[k]) m[k] = m[k].map((v) => v * fin.scale)
   obj.userData.meta = m
