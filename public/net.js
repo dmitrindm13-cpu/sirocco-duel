@@ -2,6 +2,7 @@
 // Для «знакомства» используется бесплатный брокер PeerJS, дальше
 // весь трафик идёт напрямую между устройствами в одной Wi-Fi сети.
 import { Room } from "./sim.js"
+import { Bots } from "./ai.js"
 
 const PREFIX = "sirocco-duel-v3-"
 const ICE = {
@@ -49,6 +50,7 @@ export function host({ side, skin, name, knife, code: wanted, config, onState, o
     netTries = 0,
     tickN = 0
   const room = new Room(Math.random, config),
+    ai = new Bots(room, room.cfg.bots), // умные боты (если включены)
     conns = new Map(), // соединение → номер игрока
     byPid = new Map() // постоянный id гостя → номер игрока (для переподключения)
   const api = {
@@ -66,6 +68,16 @@ export function host({ side, skin, name, knife, code: wanted, config, onState, o
     isHost: true,
     send(ctrl) {
       if (me) me.control(ctrl, now(), room)
+    },
+    // включить/выключить ботов или сменить их уровень прямо в комнате
+    setBots(level) {
+      ai.setLevel(level, now())
+    },
+    get bots() {
+      return ai.level
+    },
+    get ai() {
+      return ai
     },
     close() {
       closed = true
@@ -99,7 +111,10 @@ export function host({ side, skin, name, knife, code: wanted, config, onState, o
     peer = new window.Peer(PREFIX + code, { config: ICE, debug: 0 })
     peer.on("open", () => {
       if (closed) return
-      if (!me) me = room.join(side, skin, name, now(), 0, knife)
+      if (!me) {
+        me = room.join(side, skin, name, now(), 0, knife)
+        ai.fill(now())
+      }
       // хост видит гостей с задержкой плавности 0.11 с
       me.lag = 0.11
       api.id = me.id
@@ -107,6 +122,7 @@ export function host({ side, skin, name, knife, code: wanted, config, onState, o
       if (!timer)
         timer = ticker(() => {
           tickN++
+          ai.step(now())
           const s = room.tick(now())
           onState(s)
           broadcast(s)
@@ -135,6 +151,8 @@ export function host({ side, skin, name, knife, code: wanted, config, onState, o
               if (back) onEvent({ type: "guest", name: room.players[id].name, rejoin: true })
               return
             }
+            // живой игрок важнее бота: если мест нет, бот уступает
+            ai.makeRoom(m.side | 0)
             const slot = room.free()
             if (slot < 0) {
               c.send({ t: "err", error: "Комната заполнена: уже 6 из 6." })
@@ -146,6 +164,7 @@ export function host({ side, skin, name, knife, code: wanted, config, onState, o
             conns.set(c, p.id)
             c._lastN = 0
             c.send({ t: "welcome", code, side: p.side, id: p.id })
+            ai.fill(now())
             onEvent({ type: "guest", name: m.name, rejoin: false })
           } else if (m.t === "c") {
             const id = conns.get(c)
@@ -173,6 +192,7 @@ export function host({ side, skin, name, knife, code: wanted, config, onState, o
             if (closed || [...conns.values()].includes(id) || !room.players[id]) return
             const who = room.players[id].name
             room.leave(id)
+            ai.fill(now())
             for (const [pid, v] of byPid) if (v === id) byPid.delete(pid)
             onEvent({ type: "left", name: who })
           }, 8000)

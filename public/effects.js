@@ -309,7 +309,7 @@ export function effects(scene, overlay) {
 export class SmokeCloud {
   constructor(scene, x, y, z) {
     this.group = new T.Group()
-    this.group.position.set(x, 0, z)
+    this.group.position.set(x, y || 0, z)
     this.parts = []
     this.mat = new T.MeshBasicMaterial({ map: denseSmokeTex, color: 0xb9bdc2, transparent: true, depthWrite: false, opacity: 0, fog: true })
     for (let i = 0; i < 46; i++) {

@@ -7,7 +7,7 @@ import { loadWeapons } from "./weapons.js"
 import { effects, viewFlash, SmokeCloud, grenadeMesh } from "./effects.js"
 import { sound } from "./audio.js"
 import { Post } from "./post.js"
-import { ARMS, normConfig, expandMap, clear3, setWalls, slide, STATS, isKnife, speedOf, EYE, CROUCH_EYE, LEAN, eyeOf, clear as lineClear, WIN, spreadOf, bloomStep, coolBloom, ARSENAL, SHOP, GEAR, MONEY } from "./sim.js"
+import { ARMS, normConfig, expandMap, clear3, setWalls, slide, groundAt, ceilingAt, STEP, STATS, isKnife, speedOf, EYE, CROUCH_EYE, LEAN, eyeOf, clear as lineClear, WIN, spreadOf, bloomStep, coolBloom, ARSENAL, SHOP, GEAR, MONEY } from "./sim.js"
 import { host, join, ticker } from "./net.js"
 
 const $ = (id) => document.getElementById(id),
@@ -320,7 +320,7 @@ function viableNow(s) {
   return cfg.mode === "dm" ? ps.length >= 2 : ps.some((p) => p.side === 0) && ps.some((p) => p.side === 1)
 }
 function readConfig() {
-  return normConfig({ mode: $("cfgMode").value, arms: $("cfgArms").value, win: +$("cfgWin").value, nades: $("cfgNades").checked })
+  return normConfig({ mode: $("cfgMode").value, arms: $("cfgArms").value, win: +$("cfgWin").value, nades: $("cfgNades").checked, bots: +$("cfgBots").value })
 }
 // панель оружия: основное, пистолет, нож, дымовая, слеповая — что есть у игрока
 function applyArms() {
@@ -366,7 +366,7 @@ let mx = 0,
   bannerTimer = 0,
   toastTimer = 0
 $("name").value = localStorage.name || ""
-for (const id of ["cfgMode", "cfgArms", "cfgWin"]) {
+for (const id of ["cfgMode", "cfgArms", "cfgWin", "cfgBots"]) {
   if (localStorage[id]) $(id).value = localStorage[id]
   $(id).addEventListener("change", () => (localStorage[id] = $(id).value))
 }
@@ -436,9 +436,18 @@ document.querySelectorAll(".gear").forEach(
     (e.onclick = () => {
       resetInput()
       if (document.pointerLockElement) document.exitPointerLock()
+      // хост может включить или выключить ботов прямо в комнате
+      $("roomBotsRow").hidden = !(inGame && net?.isHost)
+      if (net?.isHost) $("roomBots").value = String(net.bots || 0)
       dialog.showModal()
     }),
 )
+$("roomBots").addEventListener("change", () => {
+  const v = +$("roomBots").value
+  net?.setBots?.(v)
+  $("cfgBots").value = String(v)
+  localStorage.cfgBots = String(v)
+})
 $("done").onclick = () => dialog.close()
 // версия игры и принудительное обновление (сброс офлайн-кэша)
 $("appVer").textContent = document.querySelector("meta[name=app-version]")?.content || "локальная"
@@ -1420,6 +1429,8 @@ function onState(s) {
     me.x = mine.x
     me.z = mine.z
     me.y = me.vy = 0
+    me.ys = 0
+    me.fallFrom = null
     me.air = false
     look.yaw = mine.yaw
     look.pitch = 0
@@ -1589,12 +1600,12 @@ function syncNades(s) {
       nadeMeshes.delete(id)
     }
   const keys = new Set()
-  for (const [x, z, age, left] of s.smokes || []) {
+  for (const [x, z, age, left, fy = 0] of s.smokes || []) {
     const key = x.toFixed(1) + ":" + z.toFixed(1)
     keys.add(key)
     let c = smokeClouds.get(key)
     if (!c) {
-      c = new SmokeCloud(world, x, 0, z)
+      c = new SmokeCloud(world, x, fy, z)
       smokeClouds.set(key, c)
     }
     c.age = age
@@ -1775,7 +1786,7 @@ let jumpReq = false,
   crouchOn = false,
   land = 0,
   leanBtn = 0
-const solidAt = (x, z) => solids.some(([a, b, w, d, , y0 = 0]) => y0 < 1.8 && Math.abs(x - a) < w / 2 + 0.12 && Math.abs(z - b) < d / 2 + 0.12)
+const solidAt = (x, z) => solids.some(([a, b, w, d, h, y0 = 0]) => y0 < me.y + 1.8 && h > me.y + STEP && Math.abs(x - a) < w / 2 + 0.12 && Math.abs(z - b) < d / 2 + 0.12)
 for (const [id, v] of [
   ["leanL", -1],
   ["leanR", 1],
@@ -2152,7 +2163,7 @@ function frame(t) {
       me.vz += (dz * sp - me.vz) * k
       const ox = me.x,
         oz = me.z
-      ;[me.x, me.z] = slide(me.x, me.z, me.x + me.vx * dt, me.z + me.vz * dt)
+      ;[me.x, me.z] = slide(me.x, me.z, me.x + me.vx * dt, me.z + me.vz * dt, me.y)
       // упёрлись в стену — гасим скорость по этой оси
       if (Math.abs(me.x - ox) < Math.abs(me.vx * dt) * 0.5) me.vx = 0
       if (Math.abs(me.z - oz) < Math.abs(me.vz * dt) * 0.5) me.vz = 0
@@ -2165,20 +2176,37 @@ function frame(t) {
     }
     else me.vx = me.vz = 0
     jumpReq = false
-    if (me.air || me.y > 0) {
+    // пол под ногами: ступени лестницы — шагом, с края второго этажа — падаем
+    const floor = groundAt(me.x, me.z, me.y)
+    if (!me.air) {
+      if (floor >= me.y - STEP) me.y = floor
+      else {
+        me.air = true
+        me.vy = 0
+      }
+    }
+    if (me.air) {
       me.vy -= 16 * dt
       me.y += me.vy * dt
-      if (me.y <= 0) {
-        me.y = 0
+      // перекрытие над головой: в прыжке не проходим сквозь потолок
+      const ceil = ceilingAt(me.x, me.z, me.y - me.vy * dt)
+      if (me.vy > 0 && me.y + 1.85 > ceil) {
+        me.y = ceil - 1.85
         me.vy = 0
-        if (me.air) {
-          sound.land(0.45)
-          camKick = Math.max(camKick, 0.35)
-          land = 1
-        }
+      }
+      if (me.vy <= 0 && me.y <= floor) {
+        const drop = me.fallFrom != null ? me.fallFrom - floor : 0
+        me.y = floor
+        me.vy = 0
+        sound.land(drop > 1.5 ? 0.75 : 0.45)
+        camKick = Math.max(camKick, drop > 1.5 ? 0.8 : 0.35)
+        land = drop > 1.5 ? 1.6 : 1
         me.air = false
       }
     }
+    me.fallFrom = me.air ? Math.max(me.fallFrom ?? me.y, me.y) : null
+    // камера по ступеням поднимается плавно, а не рывками
+    me.ys = me.air || Math.abs(me.y - (me.ys ?? me.y)) > 0.8 ? me.y : me.ys + (me.y - me.ys) * Math.min(1, dt * 16)
     me.eye += ((me.crouch ? CROUCH_EYE : EYE) - me.eye) * Math.min(1, dt * 14)
     // выглядывание: не даём камере зайти в стену
     let lt = live ? (leanBtn || (keys.KeyE ? 1 : 0) - (keys.KeyQ ? 1 : 0)) : 0
@@ -2216,7 +2244,7 @@ function frame(t) {
       deathDrop = alive ? 0 : 1.05
     const lx = Math.cos(look.yaw) * me.lean * LEAN,
       lz = -Math.sin(look.yaw) * me.lean * LEAN
-    cam.position.set(me.x + lx + (Math.random() - 0.5) * shake * 0.05, me.y + me.eye + (me.air ? 0 : bob) - deathDrop - land * 0.08 - Math.abs(me.lean) * 0.07, me.z + lz)
+    cam.position.set(me.x + lx + (Math.random() - 0.5) * shake * 0.05, (me.ys ?? me.y) + me.eye + (me.air ? 0 : bob) - deathDrop - land * 0.08 - Math.abs(me.lean) * 0.07, me.z + lz)
     // отдача возвращается, когда перестаёшь стрелять
     if (performance.now() - recoil.last > 120) {
       const k = Math.min(1, dt * 5.5)
@@ -2293,6 +2321,9 @@ function frame(t) {
       o.ip = ip
       // за кадром анимацию не считаем — меньше нагрев
       _sphere.center.set(ip.x, (ip.y || 0) + 1, ip.z)
+      // в воздухе ли боец: сравниваем с полом под ним (на втором этаже он не «летит»)
+      const above = (ip.y || 0) - groundAt(ip.x, ip.z, ip.y || 0)
+      p._air = above > 0.08
       if (frustum.intersectsSphere(_sphere)) {
         o.ch.root.visible = true
         o.ch.update(p, dt, time, tmp.set(ip.x, ip.y || 0, ip.z), ip.yaw, ip.pitch, ip.lean || 0)
@@ -2303,7 +2334,7 @@ function frame(t) {
       // шаги чужих: по пройденному пути; шагом и в приседе — не слышно (как в CS)
       {
         const v = o.v
-        if (v > 2.6 && !p.crouch && (ip.y || 0) < 0.05) {
+        if (v > 2.6 && !p.crouch && above < 0.05) {
           o.stride = (o.stride || 0) + v * dt
           if (o.stride > 0.75 + v * 0.17) {
             o.stride = 0
@@ -2394,7 +2425,7 @@ function frame(t) {
     c.left -= dt
     c.update(c.age, c.left, cam)
     const d = Math.hypot(cam.position.x - c.x, cam.position.z - c.z)
-    fog = Math.max(fog, c.fade * Math.min(1, Math.max(0, (c.radius * 0.95 - d) / 1.2)) * (cam.position.y < 3.2 ? 1 : 0))
+    fog = Math.max(fog, c.fade * Math.min(1, Math.max(0, (c.radius * 0.95 - d) / 1.2)) * (cam.position.y - c.group.position.y < 3.2 && cam.position.y > c.group.position.y - 0.3 ? 1 : 0))
   }
   const fogR = Math.round(fog * 50) / 50
   if (fogR !== lastFog) {

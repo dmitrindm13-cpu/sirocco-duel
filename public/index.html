@@ -62,6 +62,15 @@
             <option value="15">до 15</option>
             <option value="20">до 20</option>
           </select>
+        </div>
+        <div class="row cfg">
+          <select id="cfgBots" aria-label="Боты">
+            <option value="0">Без ботов</option>
+            <option value="1">Боты: лёгкие</option>
+            <option value="2">Боты: нормальные</option>
+            <option value="3">Боты: сложные</option>
+            <option value="4">Боты: профи</option>
+          </select>
           <label class="chk"><input id="cfgNades" type="checkbox" checked />Гранаты</label>
         </div>
         <button id="create">Создать комнату <span>↗</span></button>
@@ -151,6 +160,13 @@
 
     <dialog>
       <h2>Настройки</h2>
+      <label id="roomBotsRow" hidden>Боты в комнате<select id="roomBots">
+            <option value="0">Без ботов</option>
+            <option value="1">Боты: лёгкие</option>
+            <option value="2">Боты: нормальные</option>
+            <option value="3">Боты: сложные</option>
+            <option value="4">Боты: профи</option>
+        </select></label>
       <label>Графика<select id="quality">
           <option>Эконом</option>
           <option selected>Баланс</option>

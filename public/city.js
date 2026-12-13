@@ -21,7 +21,7 @@ import { GLTFLoader } from "./lib/jsm/GLTFLoader.js"
 import { RGBELoader } from "./lib/jsm/RGBELoader.js"
 import { MeshoptDecoder } from "./lib/jsm/meshopt_decoder.module.js"
 import * as TX from "./textures.js"
-import { ENTER, WALL_T, houseBoxes, houseSides, houseOpenings } from "./sim.js"
+import { ENTER, WALL_T, FLOOR2, houseBoxes, houseSides, houseOpenings, twoFloors } from "./sim.js"
 
 export const gltf = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
 const tl = new T.TextureLoader()
@@ -175,15 +175,41 @@ export async function build(scene, walls, renderer, opts = {}) {
     const [x, z, w, d, h] = b,
       wall = paint[idx % 5],
       WT = WALL_T
-    for (const [bx, bz, bw, bd, top, y0 = 0] of houseBoxes(b)) {
-      if (y0 >= h - 0.3) box(cream, bx, (top + y0) / 2, bz, bw + 0.3, top - y0, bd + 0.3)
+    const two = twoFloors(h)
+    for (const [bx, bz, bw, bd, top, y0 = 0, kind] of houseBoxes(b)) {
+      if (kind === "step") {
+        // деревянная ступень: проступь из досок, под ней каменная кладка
+        box(planks, bx, top - 0.03, bz, bw, 0.06, bd + 0.02, 0, 0, false)
+        box(stoneWall, bx, (top - 0.06) / 2, bz, bw - 0.02, top - 0.06, bd, 0, 0, true)
+      } else if (kind === "slab") {
+        // перекрытие: сверху пол из досок, снизу светлый потолок
+        box(planks, bx, top - 0.02, bz, bw, 0.04, bd, 0, 0, false)
+        box(cream, bx, (top - 0.04 + y0) / 2, bz, bw, top - 0.04 - y0, bd, 0, 0, false)
+      } else if (y0 >= h - 0.3) box(cream, bx, (top + y0) / 2, bz, bw + 0.3, top - y0, bd + 0.3)
       else box(wall, bx, (top + y0) / 2, bz, bw, top - y0, bd, 0, 0, y0 < 0.5)
     }
     box(cream, x, h + 0.08, z, w + 0.4, 0.16, d + 0.4)
     box(planks, x, 0.012, z, w - 2 * WT, 0.025, d - 2 * WT, 0, 0, false)
-    // лампа под потолком
-    box(iron, x, h - 0.45, z, 0.04, 0.3, 0.04, 0, 0, false)
-    add(new T.SphereGeometry(0.12, 12, 8), bulb, x, h - 0.65, z)
+    // лампы: под потолком верхнего этажа и под перекрытием (если оно есть)
+    for (const ly of two ? [h, FLOOR2 - 0.2] : [h]) {
+      box(iron, x, ly - 0.45, z, 0.04, 0.3, 0.04, 0, 0, false)
+      add(new T.SphereGeometry(0.12, 12, 8), bulb, x, ly - 0.65, z)
+    }
+    // перила вдоль лестницы со стороны комнаты
+    if (two) {
+      const st = houseBoxes(b).filter((q) => q[6] === "step"),
+        first = st[0],
+        last = st[st.length - 1],
+        sxIn = x > 0 ? -1 : 1,
+        rx = first[0] - (sxIn * first[2]) / 2 + sxIn * 0.05
+      for (const q of [first, st[5], last]) box(iron, rx, q[4] + 0.45, q[1], 0.05, 0.9, 0.05, 0, 0, false)
+      const dz = last[1] - first[1],
+        dy = last[4] - first[4],
+        len = Math.hypot(dz, dy)
+      // наклонный поручень: повёрнут вокруг оси X по уклону лестницы
+      const g = new T.BoxGeometry(0.06, 0.06, len)
+      add(g, iron, rx, (first[4] + last[4]) / 2 + 0.9, (first[1] + last[1]) / 2, -Math.atan2(dy, dz), 0, 0, false)
+    }
     for (const sd of houseSides(b)) {
       const outer = sd.fixed + (sd.out * WT) / 2,
         at = (m, along, y, dn, W, H, D) => {
@@ -191,7 +217,7 @@ export async function build(scene, walls, renderer, opts = {}) {
           if (sd.along === "x") box(m, x + along, y, nc, W, H, D)
           else box(m, nc, y, z + along, D, H, W)
         }
-      for (const o of houseOpenings(sd.len, sd.door)) {
+      for (const o of houseOpenings(sd.len, sd.door, twoFloors(h), sd.stair)) {
         const yc = (o.y0 + o.y1) / 2,
           hh = o.y1 - o.y0
         // наличники вокруг проёма
@@ -442,11 +468,11 @@ export async function build(scene, walls, renderer, opts = {}) {
   const props = [],
     propObjs = [] // все неподвижные модели — в конце склеим по материалам
   const sizeOf = (o) => new T.Box3().setFromObject(o).getSize(new T.Vector3())
-  function place(src, x, z, ry = 0, scale = 1, collide = 0) {
+  function place(src, x, z, ry = 0, scale = 1, collide = 0, y = 0) {
     const o = src.clone()
     o.scale.setScalar(scale)
     o.rotation.y = ry
-    o.position.set(x, 0, z)
+    o.position.set(x, y, z)
     o.traverse((c) => {
       if (c.isMesh) {
         c.castShadow = c.receiveShadow = true
@@ -455,7 +481,7 @@ export async function build(scene, walls, renderer, opts = {}) {
     })
     scene.add(o)
     propObjs.push(o)
-    if (collide) props.push([x, z, collide, collide, 1])
+    if (collide) props.push(y ? [x, z, collide, collide, y + 1, y] : [x, z, collide, collide, 1])
     return o
   }
   // ящики заполняют ровно коробку коллизии из карты
@@ -503,15 +529,21 @@ export async function build(scene, walls, renderer, opts = {}) {
   })
 
   // --- мебель внутри домов (в углах, проходы свободны)
-  for (const [x, z, w, d, h, idx] of interiors) {
+  for (const [x, z, w, d, h] of interiors) {
     const ix = w / 2 - WALL_T - 0.75,
       iz = d / 2 - WALL_T - 0.75,
-      s = idx % 2 ? 1 : -1
+      s = x > 0 ? 1 : -1 // наружная сторона дома; у внутренней — лестница
     place(cafe, x + s * ix, z - iz, 0.3, 0.9, 0)
     props.push([x + s * ix, z - iz, 1.3, 1.3, 1])
-    place(barrel, x - s * (ix + 0.1), z + iz + 0.1, 0.5, 1, 0.75)
     place(plant, x + s * (ix + 0.15), z + iz + 0.15, 0, 1.2, 0.55)
-    place(vase1, x - s * (ix + 0.2), z - iz - 0.2, 0, 1.1, 0.45)
+    if (twoFloors(h)) {
+      // второй этаж: бочка и ваза в углах подальше от лестницы
+      place(barrel, x + s * (ix + 0.1), z + iz + 0.1, 0.5, 1, 0.75, FLOOR2)
+      place(vase1, x + s * (ix + 0.2), z - iz - 0.2, 0, 1.1, 0.45, FLOOR2)
+    } else {
+      place(barrel, x - s * (ix + 0.1), z + iz + 0.1, 0.5, 1, 0.75)
+      place(vase1, x - s * (ix + 0.2), z - iz - 0.2, 0, 1.1, 0.45)
+    }
   }
   // ящики, бочки, вазы и мебель неподвижны: склеиваем их по материалам —
   // вместо ~150 отдельных отрисовок за кадр остаётся пара десятков
@@ -550,7 +582,7 @@ export async function build(scene, walls, renderer, opts = {}) {
     g.shadowColor = "rgba(30,18,8,.85)"
     g.shadowBlur = 26
     for (const [x, z, w, d] of walls) g.fillRect(x - w / 2, z - d / 2, w, d)
-    for (const [x, z, w, d] of props) g.fillRect(x - w / 2, z - d / 2, w, d)
+    for (const [x, z, w, d, , y0] of props) if (!y0) g.fillRect(x - w / 2, z - d / 2, w, d)
     const t = new T.CanvasTexture(c)
     t.colorSpace = T.SRGBColorSpace
     const o = new T.Mesh(

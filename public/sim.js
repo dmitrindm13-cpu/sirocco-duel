@@ -30,6 +30,8 @@ export function normConfig(c = {}) {
     arms: ARMS[c.arms] ? c.arms : d.arms,
     win: Math.max(1, Math.min(50, c.win | 0 || d.win)),
     nades: c.nades !== false,
+    // умные боты: 0 — без ботов, 1–4 — от лёгких до профи
+    bots: Math.max(0, Math.min(4, c.bots | 0)),
   }
 }
 // точки возрождения для боя насмерть
@@ -100,13 +102,23 @@ let walls = []
 export function setWalls(w) {
   walls = w
 }
+export const mapBoxes = () => walls
 
-// Коробки карты: [x, z, ширина, глубина, верх, низ=0]
-export function blocked(x, z) {
-  for (const [a, b, w, d, , y0] of walls)
-    if ((y0 || 0) < 1.8 && Math.abs(x - a) < w / 2 + RADIUS && Math.abs(z - b) < d / 2 + RADIUS)
-      return true
+// Коробки карты: [x, z, ширина, глубина, верх, низ=0, вид]
+// STEP — на столько можно шагнуть вверх без прыжка (ступенька, порог)
+export const STEP = 0.45
+// Мешает ли что-то телу игрока, стоящего на высоте y (ниже STEP — перешагнёт)
+export function blocked(x, z, y = 0) {
+  for (const [a, b, w, d, h, y0 = 0] of walls)
+    if (y0 < y + 1.8 && h > y + STEP && Math.abs(x - a) < w / 2 + RADIUS && Math.abs(z - b) < d / 2 + RADIUS) return true
   return false
+}
+// На чём стоит игрок: самая высокая поверхность под ногами, на которую можно шагнуть с высоты y
+export function groundAt(x, z, y = 0) {
+  let g = 0
+  for (const [a, b, w, d, h] of walls)
+    if (h > g && h <= y + STEP + 1e-3 && Math.abs(x - a) < w / 2 + 0.2 && Math.abs(z - b) < d / 2 + 0.2) g = h
+  return g
 }
 
 // Луч в 3D: от (x, y, z) по горизонтали (dx, dz), высота меняется на slope за метр.
@@ -141,29 +153,76 @@ export function clear3(x, y, z, dx, dz, slope, t) {
 // Дома, в которые можно зайти (индексы в map.json), — полые, с дверями и окнами
 export const ENTER = [4, 5, 9, 10]
 export const WALL_T = 0.3
-export function houseOpenings(len, door) {
+// второй этаж: пол на высоте FLOOR2, к нему лестница у стены, обращённой к центру карты
+export const FLOOR2 = 3.0
+const STAIR_N = 10,
+  STAIR_RUN = 0.3,
+  STAIR_W = 1.2,
+  STAIR_GAP = 0.8 // от стены до первой ступени — чтобы подойти к лестнице
+export const twoFloors = (h) => h >= 5.8
+// проёмы стены: дверь и окна первого этажа, над ними — окна второго
+// (на стене вдоль лестницы окна первого этажа нет — его закрыли бы ступени)
+export function houseOpenings(len, door, two = false, stair = false) {
   const o = []
   if (door) {
     o.push({ c: 0, w: 1.5, y0: 0, y1: 2.4, door: true })
     if (len >= 6) for (const k of [-1, 1]) o.push({ c: k * (len / 2 - 1.25), w: 0.95, y0: 1.0, y1: 2.15 })
-  } else {
+  } else if (!stair) {
     o.push({ c: 0, w: 1.3, y0: 1.0, y1: 2.15 })
+  }
+  if (two) {
+    const up = door ? o.map((p) => p.c) : [0]
+    for (const c of up) o.push({ c, w: door ? (c === 0 ? 1.5 : 0.95) : 1.3, y0: FLOOR2 + 0.9, y1: FLOOR2 + 2.0, up: true })
   }
   return o
 }
 export function houseSides([x, z, w, d]) {
   const T = WALL_T,
-    doorsOnZ = w >= d
+    doorsOnZ = w >= d,
+    sx = x > 0 ? -1 : 1 // сторона к центру карты — там лестница
   return [
     { along: "x", fixed: z - d / 2 + T / 2, len: w, door: doorsOnZ, out: -1 },
     { along: "x", fixed: z + d / 2 - T / 2, len: w, door: doorsOnZ, out: 1 },
-    { along: "z", fixed: x - w / 2 + T / 2, len: d, door: !doorsOnZ, out: -1 },
-    { along: "z", fixed: x + w / 2 - T / 2, len: d, door: !doorsOnZ, out: 1 },
+    { along: "z", fixed: x - w / 2 + T / 2, len: d, door: !doorsOnZ, out: -1, stair: doorsOnZ && sx === -1 },
+    { along: "z", fixed: x + w / 2 - T / 2, len: d, door: !doorsOnZ, out: 1, stair: doorsOnZ && sx === 1 },
   ]
+}
+// перекрытие с проёмом и лестница: ступени — сплошные блоки (под лестницу не пролезть)
+export function houseUpper([x, z, w, d, h]) {
+  if (!twoFloors(h)) return []
+  const T = WALL_T,
+    sx = x > 0 ? -1 : 1,
+    dir = z > 0 ? 1 : -1, // поднимаемся от края, ближнего к центру карты
+    xi0 = x - w / 2 + T,
+    xi1 = x + w / 2 - T,
+    zi0 = z - d / 2 + T,
+    zi1 = z + d / 2 - T,
+    a0 = sx > 0 ? xi1 - STAIR_W : xi0,
+    a1 = a0 + STAIR_W,
+    z0 = (dir > 0 ? zi0 : zi1) + dir * STAIR_GAP,
+    rise = FLOOR2 / STAIR_N,
+    out = []
+  for (let i = 1; i <= STAIR_N; i++) {
+    const za = z0 + dir * (i - 1) * STAIR_RUN,
+      zb = z0 + dir * i * STAIR_RUN
+    out.push([(a0 + a1) / 2, (za + zb) / 2, STAIR_W, STAIR_RUN, i * rise, 0, "step"])
+  }
+  // проём в перекрытии над лестницей — со 2-й ступени до верха (голова не задевает край)
+  const h0 = z0 + dir * STAIR_RUN,
+    h1 = z0 + dir * STAIR_N * STAIR_RUN,
+    hz0 = Math.min(h0, h1),
+    hz1 = Math.max(h0, h1),
+    slab = (x0, x1, za, zb) => x1 - x0 > 0.01 && zb - za > 0.01 && out.push([(x0 + x1) / 2, (za + zb) / 2, x1 - x0, zb - za, FLOOR2, FLOOR2 - 0.2, "slab"])
+  if (sx > 0) slab(xi0, a0, zi0, zi1)
+  else slab(a1, xi1, zi0, zi1)
+  slab(a0, a1, zi0, hz0)
+  slab(a0, a1, hz1, zi1)
+  return out
 }
 export function houseBoxes(b) {
   const [x, z, w, d, h] = b,
     T = WALL_T,
+    two = twoFloors(h),
     out = []
   for (const sd of houseSides(b)) {
     const half = sd.len / 2,
@@ -175,17 +234,29 @@ export function houseBoxes(b) {
           L = s1 - s0
         out.push(sd.along === "x" ? [x + m, sd.fixed, L, T, y1, y0] : [sd.fixed, z + m, T, L, y1, y0])
       }
+    // проёмы одной колонки (дверь, окно над ней) режут стену по высоте
+    const cols = new Map()
+    for (const o of houseOpenings(sd.len, sd.door, two, sd.stair)) {
+      const k = o.c.toFixed(3)
+      if (!cols.has(k)) cols.set(k, { c: o.c, w: o.w, gaps: [] })
+      cols.get(k).gaps.push([o.y0, o.y1])
+    }
     let cur = a0
-    for (const o of houseOpenings(sd.len, sd.door).sort((p, q) => p.c - q.c)) {
-      const s0 = o.c - o.w / 2,
-        s1 = o.c + o.w / 2
+    for (const col of [...cols.values()].sort((p, q) => p.c - q.c)) {
+      const s0 = col.c - col.w / 2,
+        s1 = col.c + col.w / 2
       put(cur, s0, 0, h)
-      put(s0, s1, 0, o.y0)
-      put(s0, s1, o.y1, h)
+      let y = 0
+      for (const [g0, g1] of col.gaps.sort((p, q) => p[0] - q[0])) {
+        put(s0, s1, y, g0)
+        y = g1
+      }
+      put(s0, s1, y, h)
       cur = s1
     }
     put(cur, a1, 0, h)
   }
+  out.push(...houseUpper(b))
   out.push([x, z, w, d, h, h - 0.25]) // крыша
   return out
 }
@@ -211,11 +282,18 @@ export function clear(x, z, dx, dz, t) {
   return true
 }
 
-// Сдвиг с учётом стен (скольжение вдоль препятствий)
-export function slide(x, z, nx, nz) {
-  if (!blocked(nx, z)) x = nx
-  if (!blocked(x, nz)) z = nz
+// Сдвиг с учётом стен (скольжение вдоль препятствий) на высоте y
+export function slide(x, z, nx, nz, y = 0) {
+  if (!blocked(nx, z, y)) x = nx
+  if (!blocked(x, nz, y)) z = nz
   return [x, z]
+}
+// Потолок над головой: самый низкий низ коробки выше пояса (чтобы в прыжке не пройти сквозь перекрытие)
+export function ceilingAt(x, z, y = 0) {
+  let c = 99
+  for (const [a, b, w, d, , y0 = 0] of walls)
+    if (y0 > y + 1.0 && y0 < c && Math.abs(x - a) < w / 2 + 0.2 && Math.abs(z - b) < d / 2 + 0.2) c = y0
+  return c
 }
 
 // Точка появления команды: k — номер бойца в команде
@@ -313,7 +391,7 @@ export class Player {
     this.ads = !!m.ads
     this.lean = num(m.lean, 1, 0)
     this.ts = num(m.ts, 1e12, 0)
-    this.y = num(m.y, 1.6, 0)
+    this.y = num(m.y, 5, 0)
     if (this.y < 0) this.y = 0
     // покупки: счётчик заказов от игрока
     const bn = m.buyN | 0
@@ -355,7 +433,7 @@ export class Player {
         dt = Math.min(0.5, now - (this.moved || now)),
         max = speedOf(this.weapon) * 1.25 * dt + 0.6
       const d = Math.hypot(x - this.x, z - this.z)
-      if (d <= max && !blocked(x, z)) {
+      if (d <= max && !blocked(x, z, this.y)) {
         this.x = x
         this.z = z
         if (dt > 0.005) this.spd += (Math.min(8, d / dt) - this.spd) * Math.min(1, dt * 8)
@@ -526,6 +604,7 @@ export class Player {
       knife: this.knife,
       armor: this.armor ? (this.helmet ? 2 : 1) : 0,
       blind: this.blindSeq ? [this.blindSeq, +this.blindAmt.toFixed(2), +this.blindDur.toFixed(2)] : null,
+      bot: this.bot ? 1 : 0,
     }
   }
 }
@@ -674,7 +753,7 @@ export class Room {
       if (now >= g.fuse) {
         g.done = true
         if (g.type === 0) {
-          this.smokes.push({ x: g.x, z: g.z, y: g.y, start: now, until: now + 15 })
+          this.smokes.push({ x: g.x, z: g.z, y: g.y, floor: groundAt(g.x, g.z, g.y), start: now, until: now + 15 })
           this.event({ k: "smoke", x: g.x, y: g.y, z: g.z })
         } else {
           this.event({ k: "flash", x: g.x, y: g.y, z: g.z })
@@ -730,13 +809,13 @@ export class Room {
     this.event({ k: "join", id: slot })
     return p
   }
-  leave(id) {
+  leave(id, balance = true) {
     const p = this.players[id]
     if (!p) return
     this.players[id] = null
     this.event({ k: "leave", id, name: p.name })
-    // перекос команд (3 на 1) — переводим последнего вошедшего
-    if (!this.ffa)
+    // перекос команд (3 на 1) — переводим последнего вошедшего (ботов добавляют и убирают сами)
+    if (!this.ffa && balance)
       for (let n = 0; n < 3; n++) {
         const a = this.count(0),
           b = this.count(1)
@@ -919,7 +998,7 @@ export class Room {
       round: this.round,
       cfg: this.cfg,
       nades: this.nadesInAir.map((g) => [g.id, g.type, +g.x.toFixed(2), +g.y.toFixed(2), +g.z.toFixed(2)]),
-      smokes: this.smokes.map((s) => [+s.x.toFixed(2), +s.z.toFixed(2), +(now - s.start).toFixed(2), +(s.until - now).toFixed(2)]),
+      smokes: this.smokes.map((s) => [+s.x.toFixed(2), +s.z.toFixed(2), +(now - s.start).toFixed(2), +(s.until - now).toFixed(2), +(s.floor || 0).toFixed(2)]),
       ev: this.events,
     }
   }

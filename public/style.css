@@ -1085,7 +1085,7 @@ body.short section {
 body.tab section {
   width: min(47%, 500px);
 }
-body.tab .cfg select:first-child {
+body.tab #cfgMode {
   flex-basis: 100%;
 }
 #inventory button[hidden] {

@@ -560,7 +560,7 @@ export class Character {
       if (fwd < -0.8) this.dir = -1
       else if (fwd > 0.3) this.dir = 1
       const dir = this.dir || 1
-      const air = (pos.y || 0) > 0.08,
+      const air = s._air ?? (pos.y || 0) > 0.08,
         cr = !!s.crouch && !air,
         L = this.lo
       this.crW = (this.crW || 0) + ((cr ? 1 : 0) - (this.crW || 0)) * Math.min(1, dt * 10)
