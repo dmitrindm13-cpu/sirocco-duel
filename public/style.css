@@ -1296,3 +1296,69 @@ body.rot dialog {
   border-color: #fff;
   box-shadow: 0 0 0 2px var(--gold);
 }
+
+/* ---------- зона обзора: только здесь палец поворачивает камеру */
+body.coarse #look {
+  right: auto;
+  bottom: auto;
+  left: var(--lz-x0, 42%);
+  top: var(--lz-y0, 0%);
+  width: calc(var(--lz-x1, 100%) - var(--lz-x0, 42%));
+  height: calc(var(--lz-y1, 100%) - var(--lz-y0, 0%));
+}
+#zoneEdit {
+  position: absolute;
+  left: var(--lz-x0, 42%);
+  top: var(--lz-y0, 0%);
+  width: calc(var(--lz-x1, 100%) - var(--lz-x0, 42%));
+  height: calc(var(--lz-y1, 100%) - var(--lz-y0, 0%));
+  background: rgba(70, 190, 255, 0.14);
+  outline: 2px dashed rgba(120, 220, 255, 0.95);
+  outline-offset: -2px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #bfeaff;
+  pointer-events: none;
+  text-align: center;
+}
+#zoneEdit b {
+  letter-spacing: 0.2em;
+  font-size: 14px;
+}
+#zoneEdit small {
+  opacity: 0.8;
+  font-size: 11px;
+}
+#zoneEdit i {
+  position: absolute;
+  pointer-events: auto;
+  background: rgba(120, 220, 255, 0.95);
+  border-radius: 8px;
+  box-shadow: 0 0 0 4px rgba(0, 30, 50, 0.45);
+}
+#zoneEdit i[data-edge="x0"],
+#zoneEdit i[data-edge="x1"] {
+  width: 14px;
+  height: 64px;
+  top: calc(50% - 32px);
+}
+#zoneEdit i[data-edge="x0"] {
+  left: -7px;
+}
+#zoneEdit i[data-edge="x1"] {
+  right: -7px;
+}
+#zoneEdit i[data-edge="y0"],
+#zoneEdit i[data-edge="y1"] {
+  height: 14px;
+  width: 64px;
+  left: calc(50% - 32px);
+}
+#zoneEdit i[data-edge="y0"] {
+  top: -7px;
+}
+#zoneEdit i[data-edge="y1"] {
+  bottom: -7px;
+}

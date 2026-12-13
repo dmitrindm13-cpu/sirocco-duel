@@ -101,6 +101,8 @@ const W = () => (ROT ? innerHeight : innerWidth),
 function layout() {
   const coarse = matchMedia("(pointer: coarse)").matches
   ROT = coarse && innerHeight > innerWidth
+  // зона обзора действует на сенсорных экранах; мышью можно крутить где угодно
+  document.body.classList.toggle("coarse", coarse)
   document.body.classList.toggle("rot", ROT)
   const st = document.documentElement.style
   st.setProperty("--aw", W() + "px")
@@ -384,6 +386,21 @@ function applyLayout() {
   }
 }
 applyLayout()
+// зона обзора: где палец поворачивает камеру (в процентах экрана)
+const ZONE_DEF = { x0: 42, x1: 100, y0: 0, y1: 100 }
+function lookZone() {
+  try {
+    return { ...ZONE_DEF, ...JSON.parse(localStorage.lookZone || "{}") }
+  } catch {
+    return { ...ZONE_DEF }
+  }
+}
+function applyZone() {
+  const z = lookZone(),
+    st = document.body.style
+  for (const k of ["x0", "x1", "y0", "y1"]) st.setProperty("--lz-" + k, z[k] + "%")
+}
+applyZone()
 let hudSel = null,
   hudWasHidden = false
 function hudCenter(el) {
@@ -408,8 +425,16 @@ function hudSave(id, patch) {
 }
 {
   let drag = null
+  let edge = null
   $("hudEdit").addEventListener("pointerdown", (e) => {
     if (e.target.closest(".bar")) return
+    // тянем край зоны обзора
+    if (e.target.dataset?.edge) {
+      edge = e.target.dataset.edge
+      $("hudEdit").setPointerCapture(e.pointerId)
+      $("hudSel").textContent = "Зона обзора: тяни край"
+      return
+    }
     const hit = document.elementsFromPoint(e.clientX, e.clientY).find((el) => el.closest?.(".editable"))
     const el = hit?.closest(".editable")
     document.querySelectorAll(".editable.sel").forEach((x) => x.classList.remove("sel"))
@@ -429,6 +454,19 @@ function hudSave(id, patch) {
     $("hudEdit").setPointerCapture(e.pointerId)
   })
   $("hudEdit").addEventListener("pointermove", (e) => {
+    if (edge) {
+      const pp = P(e),
+        z = lookZone(),
+        v = edge[0] === "x" ? (pp.x / W()) * 100 : (pp.y / H()) * 100
+      if (edge === "x0") z.x0 = Math.max(0, Math.min(z.x1 - 20, v))
+      if (edge === "x1") z.x1 = Math.min(100, Math.max(z.x0 + 20, v))
+      if (edge === "y0") z.y0 = Math.max(0, Math.min(z.y1 - 20, v))
+      if (edge === "y1") z.y1 = Math.min(100, Math.max(z.y0 + 20, v))
+      for (const k in z) z[k] = Math.round(z[k])
+      localStorage.lookZone = JSON.stringify(z)
+      applyZone()
+      return
+    }
     if (!drag) return
     const pp = P(e),
       x = Math.max(3, Math.min(97, (pp.x / W()) * 100 + drag.dx)),
@@ -436,7 +474,7 @@ function hudSave(id, patch) {
     hudSave(drag.id, { x, y })
     $(drag.id).classList.add("sel")
   })
-  $("hudEdit").addEventListener("pointerup", () => (drag = null))
+  $("hudEdit").addEventListener("pointerup", () => (drag = edge = null))
   const resize = () => {
     if (!hudSel) {
       $("hudSel").textContent = "Сначала нажми на кнопку, потом меняй размер"
@@ -449,7 +487,9 @@ function hudSave(id, patch) {
   $("hudSize").addEventListener("change", resize)
   $("hudReset").onclick = () => {
     localStorage.removeItem("hudLayout")
+    localStorage.removeItem("lookZone")
     applyLayout()
+    applyZone()
     document.querySelectorAll(".editable.sel").forEach((x) => x.classList.remove("sel"))
     hudSel = null
     $("hudSel").textContent = "Кнопки на местах по умолчанию"
@@ -866,6 +906,7 @@ tgReady.then((tg) => {
         if (changed) {
           for (const e of dialog.querySelectorAll("input,select")) if (localStorage[e.id] != null) e.value = localStorage[e.id]
           applyLayout()
+          applyZone()
           settings()
           pickGloves()
         }
