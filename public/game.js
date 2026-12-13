@@ -1540,3 +1540,13 @@ window.__sirocco = { get net() { return net }, sound, throwNade, dbg: () => ({ s
 
 if ("serviceWorker" in navigator && !["localhost", "127.0.0.1"].includes(location.hostname))
   navigator.serviceWorker.register("sw.js").catch(() => {})
+// пришла новая версия — перезагружаемся, если не идёт матч
+if ("serviceWorker" in navigator) {
+  let reloaded = false
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!inGame && !reloaded && navigator.serviceWorker.controller) {
+      reloaded = true
+      location.reload()
+    }
+  })
+}

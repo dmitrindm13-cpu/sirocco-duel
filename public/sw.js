@@ -1,5 +1,5 @@
 // Офлайн-кэш PWA. При изменении файлов игры увеличивай VERSION.
-const VERSION = "sirocco-82fb029945"
+const VERSION = "sirocco-b585c77914"
 const FILES = [
   "./",
   "180.png",
@@ -130,20 +130,24 @@ self.addEventListener("activate", (e) =>
       .then(() => self.clients.claim()),
   ),
 )
+// Сначала сеть (свежая версия сразу), без сети или при долгом ответе — из кэша
 self.addEventListener("fetch", (e) => {
   const u = new URL(e.request.url)
   if (u.origin !== location.origin || e.request.method !== "GET") return
   e.respondWith(
-    caches.match(e.request, { ignoreSearch: true }).then(
-      (r) =>
-        r ||
-        fetch(e.request).then((res) => {
-          if (res.ok) {
-            const copy = res.clone()
-            caches.open(VERSION).then((c) => c.put(e.request, copy))
-          }
+    (async () => {
+      const cache = await caches.open(VERSION)
+      const net = fetch(e.request)
+        .then((res) => {
+          if (res.ok) cache.put(e.request, res.clone())
           return res
-        }),
-    ),
+        })
+        .catch(() => null)
+      const timeout = new Promise((r) => setTimeout(() => r(null), 4000))
+      const fresh = await Promise.race([net, timeout])
+      if (fresh) return fresh
+      const cached = await cache.match(e.request, { ignoreSearch: true })
+      return cached || (await net) || Response.error()
+    })(),
   )
 })
