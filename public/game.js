@@ -52,10 +52,8 @@ const tgReady = (async () => {
     w.enableClosingConfirmation?.() // при закрытии Telegram спросит «Точно закрыть?»
     w.setHeaderColor?.("#0b1118")
     w.setBackgroundColor?.("#0b1118")
-    if (w.isVersionAtLeast?.("8.0")) {
-      w.requestFullscreen?.()
-      w.lockOrientation?.()
-    }
+    // полный экран; ориентацию не фиксируем — альбомный вид даёт сама игра
+    if (w.isVersionAtLeast?.("8.0")) w.requestFullscreen?.()
   } catch {}
   return w
 })()
@@ -66,6 +64,33 @@ const haptic = (kind) => {
     if (kind === "win" || kind === "lose") h.notificationOccurred(kind === "win" ? "success" : "error")
     else h.impactOccurred(kind)
   } catch {}
+}
+
+// ---------- альбомная раскладка всегда
+// Если телефон держат вертикально или включена блокировка поворота —
+// поворачиваем всю игру на 90° кодом. W()/H() — размеры игры, P(e) — касание в её координатах.
+let ROT = false
+const W = () => (ROT ? innerHeight : innerWidth),
+  H = () => (ROT ? innerWidth : innerHeight),
+  P = (e) => (ROT ? { x: e.clientY, y: innerWidth - e.clientX } : { x: e.clientX, y: e.clientY })
+function layout() {
+  const coarse = matchMedia("(pointer: coarse)").matches
+  ROT = coarse && innerHeight > innerWidth
+  document.body.classList.toggle("rot", ROT)
+  const st = document.documentElement.style
+  st.setProperty("--aw", W() + "px")
+  st.setProperty("--ah", H() + "px")
+  st.setProperty("--vw", W() / 100 + "px")
+  st.setProperty("--vh", H() / 100 + "px")
+  document.body.classList.toggle("short", H() <= 420)
+}
+layout()
+// центр элемента в координатах игры
+function centerOf(el) {
+  const r = el.getBoundingClientRect(),
+    sx = r.left + r.width / 2,
+    sy = r.top + r.height / 2
+  return ROT ? { x: sy, y: innerWidth - sx, size: r.height } : { x: sx, y: sy, size: r.width }
 }
 
 // ---------- рендер
@@ -181,7 +206,8 @@ $("cfgNades").addEventListener("change", () => (localStorage.cfgNades = $("cfgNa
 function settings() {
   const q = quality()
   renderer.setPixelRatio(Math.min(devicePixelRatio, [0.8, 1.35, 2][q]))
-  renderer.setSize(innerWidth, innerHeight, false)
+  layout()
+  renderer.setSize(W(), H(), false)
   const enabled = q !== 0
   if (renderer.shadowMap.enabled !== enabled) {
     renderer.shadowMap.enabled = enabled
@@ -197,7 +223,7 @@ function settings() {
   const w = renderer.domElement.width,
     h = renderer.domElement.height
   post.setSize(w, h)
-  handCam.aspect = cam.aspect = innerWidth / innerHeight
+  handCam.aspect = cam.aspect = W() / H()
   handCam.updateProjectionMatrix()
   document.body.style.setProperty("--s", val("size") / 100)
   document.body.style.setProperty("--cross", $("color").value)
@@ -205,6 +231,7 @@ function settings() {
   $("fpsMeter").hidden = $("showfps").selectedIndex === 0
 }
 window.addEventListener("resize", () => setTimeout(settings, 50))
+window.addEventListener("orientationchange", () => setTimeout(settings, 250))
 settings()
 
 document.querySelectorAll(".gear").forEach(
@@ -239,8 +266,8 @@ applyLayout()
 let hudSel = null,
   hudWasHidden = false
 function hudCenter(el) {
-  const r = el.getBoundingClientRect()
-  return { x: ((r.left + r.width / 2) / innerWidth) * 100, y: ((r.top + r.height / 2) / innerHeight) * 100 }
+  const c = centerOf(el)
+  return { x: (c.x / W()) * 100, y: (c.y / H()) * 100 }
 }
 $("editHud").onclick = () => {
   dialog.close()
@@ -276,13 +303,15 @@ function hudSave(id, patch) {
     $("hudSize").value = Math.round((L[el.id]?.s || 1) * 100)
     $("hudSel").textContent = "Выбрано: " + (el.getAttribute("aria-label") || ({ joy: "Джойстик", inventory: "Оружие" })[el.id] || el.id)
     const c = hudCenter(el)
-    drag = { id: el.id, dx: c.x - (e.clientX / innerWidth) * 100, dy: c.y - (e.clientY / innerHeight) * 100 }
+    const pp = P(e)
+    drag = { id: el.id, dx: c.x - (pp.x / W()) * 100, dy: c.y - (pp.y / H()) * 100 }
     $("hudEdit").setPointerCapture(e.pointerId)
   })
   $("hudEdit").addEventListener("pointermove", (e) => {
     if (!drag) return
-    const x = Math.max(3, Math.min(97, (e.clientX / innerWidth) * 100 + drag.dx)),
-      y = Math.max(5, Math.min(95, (e.clientY / innerHeight) * 100 + drag.dy))
+    const pp = P(e),
+      x = Math.max(3, Math.min(97, (pp.x / W()) * 100 + drag.dx)),
+      y = Math.max(5, Math.min(95, (pp.y / H()) * 100 + drag.dy))
     hudSave(drag.id, { x, y })
     $(drag.id).classList.add("sel")
   })
@@ -1031,10 +1060,11 @@ function touch(id, start, move, end) {
   el.addEventListener("pointercancel", stop)
 }
 function stick(e) {
-  const r = $("joy").getBoundingClientRect(),
-    x = e.clientX - r.x - r.width / 2,
-    z = e.clientY - r.y - r.height / 2,
-    f = Math.max(r.width * 0.36, Math.hypot(x, z))
+  const c = centerOf($("joy")),
+    pp = P(e),
+    x = pp.x - c.x,
+    z = pp.y - c.y,
+    f = Math.max(c.size * 0.36, Math.hypot(x, z))
   mx = x / f
   mz = z / f
   $("joy").firstElementChild.style.transform = "translate(" + mx * 70 + "%," + mz * 70 + "%)"
@@ -1092,7 +1122,10 @@ function interp(at) {
   return { x: a.x + (b.x - a.x) * k, z: a.z + (b.z - a.z) * k, y: (a.y || 0) + ((b.y || 0) - (a.y || 0)) * k, yaw: a.yaw + dy * k, pitch: a.pitch + (b.pitch - a.pitch) * k, lean: a.lean + (b.lean - a.lean) * k }
 }
 const lastPoint = new Map()
-const begin = (e) => lastPoint.set(e.pointerId, [e.clientX, e.clientY])
+const begin = (e) => {
+  const pp = P(e)
+  lastPoint.set(e.pointerId, [pp.x, pp.y])
+}
 function turn(dx, dy) {
   const f = val("sens") * 0.00085 * (zoom ? (gun === 1 ? 0.3 : 0.6) : 1)
   look.yaw -= dx * f
@@ -1103,7 +1136,8 @@ function turn(dx, dy) {
 function drag(e) {
   const l = lastPoint.get(e.pointerId)
   if (!l) return begin(e)
-  turn(e.clientX - l[0], e.clientY - l[1])
+  const pp = P(e)
+  turn(pp.x - l[0], pp.y - l[1])
   begin(e)
 }
 touch(
@@ -1415,8 +1449,8 @@ function frame(t) {
       tag.style.display = visible ? "" : "none"
       if (visible) {
         tag.textContent = other.name || (1 - side ? "Искра" : "Прилив")
-        tag.style.left = ((proj.x + 1) / 2) * innerWidth + "px"
-        tag.style.top = ((1 - proj.y) / 2) * innerHeight + "px"
+        tag.style.left = ((proj.x + 1) / 2) * W() + "px"
+        tag.style.top = ((1 - proj.y) / 2) * H() + "px"
         tag.style.color = 1 - side ? "#ffb48a" : "#8fe6ff"
       }
     } else {
@@ -1466,8 +1500,8 @@ function frame(t) {
       labels.splice(i, 1)
       continue
     }
-    l.el.style.left = ((proj.x + 1) / 2) * innerWidth + "px"
-    l.el.style.top = ((1 - proj.y) / 2) * innerHeight + "px"
+    l.el.style.left = ((proj.x + 1) / 2) * W() + "px"
+    l.el.style.top = ((1 - proj.y) / 2) * H() + "px"
     l.el.style.opacity = Math.min(1, (l.life / l.max) * 2)
   }
   flashLight.intensity = Math.max(0, flashLight.intensity - dt * 160)
