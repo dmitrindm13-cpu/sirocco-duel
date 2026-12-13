@@ -1,5 +1,5 @@
 // Офлайн-кэш PWA. При изменении файлов игры увеличивай VERSION.
-const VERSION = "sirocco-246f6ab29b"
+const VERSION = "sirocco-90682b83c0"
 const FILES = [
   "./",
   "180.png",
@@ -63,10 +63,12 @@ const FILES = [
   "assets/weapons/cz75.glb",
   "assets/weapons/deagle.glb",
   "assets/weapons/fiveseven.glb",
+  "assets/weapons/glock.glb",
   "assets/weapons/m249.glb",
   "assets/weapons/m4.glb",
   "assets/weapons/m9.glb",
   "assets/weapons/mp5.glb",
+  "assets/weapons/p250.glb",
   "assets/weapons/p90.glb",
   "assets/weapons/remington.glb",
   "assets/weapons/revolver.glb",

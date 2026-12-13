@@ -33,6 +33,7 @@ three.js — MIT (THREE-LICENSE.txt). PeerJS — MIT (lib/PEERJS-LICENSE.txt).
   в metal/rough, геометрия сжата; в игре — свои расцветки перчаток.
 
 Оружие серии TastyTony (Sketchfab, CC BY 4.0) — https://sketchfab.com/TastyTony
+  Glock-17 — «Low-Poly G17», https://sketchfab.com/3d-models/60efc54ac59e47d18bdff94b2f5144ff
   USP-S — «Low-Poly HK USP», https://sketchfab.com/3d-models/fea998682de9465087c108ae6bee56fc
   Five-SeveN — «FN Five-seveN», https://sketchfab.com/3d-models/b896f7b001864805ae09bb2280b1795a
   Револьвер .357 — «Low-Poly Kimber K6S», https://sketchfab.com/3d-models/fe79d4a23da8403a88a8f0fc792737e5
@@ -49,4 +50,8 @@ three.js — MIT (THREE-LICENSE.txt). PeerJS — MIT (lib/PEERJS-LICENSE.txt).
   Remington 870 — «Remington 870 Shotgun», Andrei Milin (milinam2002), Sketchfab, CC BY 4.0
   https://sketchfab.com/3d-models/6db0ad4764d14eee8f063eea3600071b
   Изменения: текстуры 1024 WebP, сжатие геометрии.
-  Материалы MP5 и CZ75 переведены из spec/gloss в metal/rough (иначе тёмный металл не отображался).
+  Материалы MP5, CZ75 и Glock-17 переведены из spec/gloss в metal/rough (иначе тёмный металл не отображался).
+
+  P250 — «SIG Sauer P250 (Low-Poly)», GoldbergR, Sketchfab, CC BY 4.0
+  https://sketchfab.com/3d-models/760ca2762f64452a88f9b2a23f89bddc
+  Изменения: сжатие геометрии (meshopt), модель повёрнута дулом вперёд.

@@ -13,6 +13,8 @@ const SPEC = {
   deagle: { len: 0.27, rot: [0, -PI / 2, 0] },
   // TastyTony (CC BY 4.0): дуло в +X — разворачиваем
   usp: { len: 0.194, rot: [0, PI, 0] },
+  glock: { len: 0.204, rot: [0, PI, 0] }, // TastyTony (CC BY 4.0)
+  p250: { len: 0.198, rot: [0, -PI / 2, 0] }, // GoldbergR (CC BY 4.0)
   fiveseven: { len: 0.208, rot: [0, PI, 0] },
   revolver: { len: 0.22, rot: [0, PI, 0] },
   cz75: { len: 0.207, rot: [0, PI, 0] },
@@ -32,6 +34,8 @@ export const REAL_META = {
   2: { grip: [0.085, -0.003, 0], knife: true, tip: [-0.153, 0, 0], len: 0.31 },
   3: { grip: [0.075, 0, 0], knife: true, tip: [-0.15, 0, 0], len: 0.3 },
   4: { grip: [0.068, -0.035, 0], fore: [0.062, -0.045, 0], muzzle: [-0.137, 0.06, 0], mag: [0.068, -0.07, 0], eject: [0.041, 0.049, 0], pistol: true, len: 0.27 },
+  5: { grip: [0.062, -0.028, 0], fore: [0.056, -0.042, 0], muzzle: [-0.102, 0.05, 0], mag: [0.068, -0.05, 0], eject: [-0.005, 0.06, 0], pistol: true, len: 0.204 },
+  6: { grip: [0.068, -0.028, 0], fore: [0.062, -0.042, 0], muzzle: [-0.099, 0.05, 0], mag: [0.07, -0.05, 0], eject: [-0.005, 0.058, 0], pistol: true, len: 0.198 },
   7: { grip: [0.064, -0.026, 0], fore: [0.058, -0.04, 0], muzzle: [-0.232, 0.045, 0], mag: [0.068, -0.045, 0], eject: [-0.01, 0.058, 0], pistol: true, len: 0.194, silencer: [-0.098, 0.045, 0] },
   8: { grip: [0.07, -0.03, 0], fore: [0.064, -0.044, 0], muzzle: [-0.105, 0.049, 0], mag: [0.074, -0.05, 0], eject: [-0.01, 0.062, 0], pistol: true, len: 0.208 },
   9: { grip: [0.075, -0.031, 0], fore: [0.067, -0.049, 0], muzzle: [-0.111, 0.052, 0], mag: [0.075, -0.039, 0], pistol: true, len: 0.22 },
@@ -44,7 +48,7 @@ export const REAL_META = {
   17: { grip: [0.196, -0.06, 0], fore: [-0.133, 0.017, 0], lh: [-0.133, 0.017, 0], muzzle: [-0.518, 0.058, 0], mag: [0.046, -0.086, 0], eject: [0.05, 0.08, 0], len: 1.04, sight: [0.23, 0.122], hip: [0.02, -0.04, -0.05] },
   11: { grip: [0.17, -0.032, 0], fore: [-0.13, 0.05, 0], lh: [-0.13, 0.05, 0], muzzle: [-0.42, 0.048, 0], mag: [0.03, -0.05, 0], eject: [0.06, 0.06, 0], len: 0.84, sight: [0.135, 0.118] },
 }
-const FILE = { 0: "ak", 1: "awp", 2: "m9", 3: "butterfly", 4: "deagle", 7: "usp", 8: "fiveseven", 9: "revolver", 10: "cz75", 11: "m4", 12: "mp5", 13: "p90", 14: "uzi", 15: "remington", 16: "scout", 17: "m249" }
+const FILE = { 0: "ak", 1: "awp", 2: "m9", 3: "butterfly", 4: "deagle", 5: "glock", 6: "p250", 7: "usp", 8: "fiveseven", 9: "revolver", 10: "cz75", 11: "m4", 12: "mp5", 13: "p90", 14: "uzi", 15: "remington", 16: "scout", 17: "m249" }
 // отделка дополнительных пистолетов на базе одной модели
 const PISTOL = [null, { tint: 0x2a2c30, scale: 0.86 }, { tint: 0x8a7a5a, scale: 1.05 }, { tint: 0x1b1d20, scale: 0.92 }, { tint: 0xc0c4c8, scale: 0.97 }, { tint: 0x5a4030, scale: 1.0 }, { tint: 0x30343a, scale: 0.9 }]
 
