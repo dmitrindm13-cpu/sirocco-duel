@@ -124,6 +124,16 @@ void main(){
   }
   end() {
     const { a, b, c, d, bright, blur } = this
+    // слабое устройство: без свечения — только итоговый проход (цвет, виньетка, прицел)
+    if (this.skipBloom) {
+      const f = this.final.uniforms
+      f.tex.value = this.main.texture
+      f.bloomA.value = a.texture
+      f.bloomB.value = d.texture
+      f.bloom.value = 0
+      this.pass(this.final, null)
+      return
+    }
     bright.uniforms.tex.value = this.main.texture
     bright.uniforms.texel.value.set(1 / this.w, 1 / this.h)
     this.pass(bright, a)

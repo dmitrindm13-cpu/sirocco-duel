@@ -1482,8 +1482,40 @@ body.coarse #look {
 #shopCats button.no small {
   color: #ff8a7a;
 }
+/* телефон: все 6 разделов в один ряд, компактные кнопки — листать не нужно */
+body.short #shop {
+  padding: 6px 10px;
+}
+body.short #shop .head {
+  margin-bottom: 4px;
+}
+body.short #shopClose {
+  width: 34px;
+  height: 34px;
+}
 body.short #shopCats {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+body.short #shopCats section h4 {
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  margin-bottom: 4px;
+}
+body.short #shopCats button {
+  height: auto;
+  min-height: 0;
+  margin-bottom: 4px;
+  padding: 4px 6px;
+  font-size: 11px;
+  line-height: 1.15;
+}
+body.short #shopCats button small {
+  font-size: 10px;
+}
+/* листание делает сама игра (и при повёрнутом экране), браузер не мешает */
+#shop,
+#shop * {
+  touch-action: none;
 }
 /* разделы закупки — обычные колонки, не панель главного меню */
 #shopCats section,

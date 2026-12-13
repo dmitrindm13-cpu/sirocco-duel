@@ -197,22 +197,48 @@ const me = { x: 0, z: 19, y: 0, vy: 0, vx: 0, vz: 0, crouch: false, eye: EYE, ai
 // Ограничение экрана (30 кадров в энергосбережении или во встроенном браузере) — не перегрузка:
 // тогда кадры ровные и не медленнее самого быстрого кадра, разрешение не трогаем.
 let BASE_PR = 1
-const DYN = { k: 1, n: 0, sum: 0, min: 1e9, slow: 0 }
+// lite: 0 — всё включено, 1 — без сглаживания, 2 — ещё и без свечения (для старых планшетов)
+const DYN = { k: 1, n: 0, sum: 0, min: 1e9, slow: 0, lite: 0, calm: 0 }
 // сколько миллисекунд процессора уходит на кадр: логика и команды отрисовки
 const PERF = { logic: 0, draw: 0 }
-function dynRes(ms) {
+function dynRes(ms, fps) {
   DYN.sum += ms
   DYN.n++
   DYN.min = Math.min(DYN.min, ms)
   if (DYN.n < 60) return
   const avg = DYN.sum / DYN.n,
-    cap = Math.max(1000 / FPS, DYN.min * 0.98),
-    over = avg > cap * 1.28
+    target = 1000 / fps,
+    cap = Math.max(target, DYN.min * 0.98),
+    // режим энергосбережения iPhone держит ровно 30 кадров — это не тормоза
+    lowPower = Math.abs(DYN.min - 1000 / 30) < 1.5 && avg < 35,
+    // кадры скачут — или даже самые быстрые заметно медленнее нужной частоты (слабый планшет)
+    over = avg > cap * 1.28 || (DYN.min > target * 1.3 && !lowPower)
   DYN.n = DYN.sum = 0
   DYN.min = 1e9
   let k = DYN.k
+  // разрешение уже минимальное, а кадры всё равно медленные — выключаем самое дорогое
+  if (over && k <= 0.65 && DYN.lite < 2) {
+    DYN.lite++
+    DYN.calm = 0
+    post.setSamples(0)
+    post.skipBloom = DYN.lite >= 2
+    return
+  }
+  // вниз — сразу, вверх — только после ~3 секунд ровных кадров (без «качелей» резкости)
+  DYN.fast = !over && avg < cap * 1.1 ? (DYN.fast || 0) + 1 : 0
   if (over) k = Math.max(0.65, k - 0.1)
-  else if (avg < cap * 1.1) k = Math.min(1, k + 0.05)
+  else if (DYN.fast >= 3) {
+    k = Math.min(1, k + 0.05)
+    DYN.fast = 0
+  }
+  // долго всё летает на полном разрешении — возвращаем эффекты по одному
+  DYN.calm = k >= 1 && avg < cap * 1.05 ? DYN.calm + 1 : 0
+  if (DYN.lite && DYN.calm >= 10) {
+    DYN.lite--
+    DYN.calm = 0
+    post.skipBloom = DYN.lite >= 2
+    if (!DYN.lite) post.setSamples(Math.min([0, 2, 4][Q], document.body.classList.contains("coarse") ? 2 : 4))
+  }
   if (Math.abs(k - DYN.k) > 0.001) {
     DYN.k = k
     renderer.setPixelRatio(Math.max(0.6, BASE_PR * k))
@@ -349,15 +375,19 @@ $("cfgNades").addEventListener("change", () => (localStorage.cfgNades = $("cfgNa
 
 function settings() {
   const q = quality()
-  // разрешение: на экранах Retina не рисуем в полные 2×, это тяжело для видеокарты
-  BASE_PR = Math.min(devicePixelRatio, [0.75, 1.1, 1.6][q])
+  layout()
+  const touch = document.body.classList.contains("coarse")
+  // разрешение: на экранах Retina не рисуем в полные 2×, это тяжело для видеокарты.
+  // На телефонах и планшетах ещё и бюджет пикселей: у iPad экран вдвое больше, чем у iPhone,
+  // а видеокарта часто слабее — рисуем примерно столько же пикселей, сколько на телефоне
+  BASE_PR = Math.min(devicePixelRatio, [0.75, 1.1, 1.6][q], touch ? Math.sqrt(([0.3, 0.62, 1.15][q] * 1e6) / (W() * H())) : 9)
   renderer.setPixelRatio(Math.max(0.6, BASE_PR * DYN.k))
-  // сглаживание: на телефоне не больше 2× (4× на мобильной видеокарте почти не видно, а греет)
-  post.setSamples(Math.min([0, 2, 4][q], document.body.classList.contains("coarse") ? 2 : 4))
+  // сглаживание: на телефоне не больше 2× (4× на мобильной видеокарте почти не видно, а греет);
+  // слабое устройство не тянет даже на минимальном разрешении — сглаживание выключается само
+  post.setSamples(DYN.lite > 0 ? 0 : Math.min([0, 2, 4][q], touch ? 2 : 4))
   Q = q
   FPS = val("fps")
   FOV = val("fov")
-  layout()
   renderer.setSize(W(), H(), false)
   const enabled = q !== 0
   if (renderer.shadowMap.enabled !== enabled) {
@@ -754,18 +784,50 @@ function buildShop() {
       b.dataset.id = id
       b.innerHTML = "<span></span><small></small>"
       b.firstChild.textContent = it.name
-      press(b, () => {
+      // покупка — по короткому касанию без сдвига (сдвиг — это листание)
+      b.buy = () => {
         if (b.classList.contains("no")) return
         buyQ.push(id)
         sound.hitmark?.(false)
         haptic("light")
-      })
+      }
+      b.addEventListener("click", (e) => e.preventDefault())
       sec.append(b)
     }
     box.append(sec)
   }
 }
 buildShop()
+// листаем закупку пальцем сами: в любом повороте экрана и даже если палец лёг на кнопку
+{
+  const box = $("shopCats")
+  let drag = null
+  box.addEventListener("pointerdown", (e) => {
+    if (drag) return
+    const p = P(e)
+    drag = { id: e.pointerId, x: p.x, y: p.y, top: box.scrollTop, left: box.scrollLeft, moved: false, btn: e.target.closest("button") }
+    e.stopPropagation()
+  })
+  box.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.id) return
+    const p = P(e),
+      dx = p.x - drag.x,
+      dy = p.y - drag.y
+    if (!drag.moved && Math.hypot(dx, dy) > 9) drag.moved = true
+    if (drag.moved) {
+      box.scrollTop = drag.top - dy
+      box.scrollLeft = drag.left - dx
+    }
+  })
+  const end = (e) => {
+    if (!drag || e.pointerId !== drag.id) return
+    const d = drag
+    drag = null
+    if (e.type === "pointerup" && !d.moved && d.btn) d.btn.buy?.()
+  }
+  box.addEventListener("pointerup", end)
+  box.addEventListener("pointercancel", end)
+}
 function canBuy() {
   return !!state && (state.buy === -1 || state.buy > 0) && (state.players[myId]?.hp || 0) > 0
 }
@@ -2033,7 +2095,7 @@ function frame(t) {
   if (t - last < 1000 / cap - 1.5) return
   const f0 = performance.now()
   frameNo++
-  if (last && t - last < 250) dynRes(t - last)
+  if (last && t - last < 250) dynRes(t - last, cap)
   // тени города статичны; на «Высокой» на компьютере ещё и тени бойцов (на телефоне у них своя мягкая тень —
   // перерисовывать всю карту теней 20 раз в секунду там слишком дорого и греет)
   if (Q === 2 && !touch && frameNo % 3 === 0) renderer.shadowMap.needsUpdate = true
@@ -2375,7 +2437,7 @@ function frame(t) {
   u.heal.value = heal
   u.scope.value = scope
   u.exposure.value = 0.95
-  u.bloom.value = quality() === 2 ? 0.75 : 0.6
+  u.bloom.value = post.skipBloom ? 0 : quality() === 2 ? 0.75 : 0.6
   const d0 = performance.now()
   PERF.logic = PERF.logic * 0.95 + (d0 - f0) * 0.05
   if (quality() > 0) {
